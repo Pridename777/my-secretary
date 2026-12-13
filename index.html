@@ -398,6 +398,19 @@ main{padding-bottom:170px}
   body[data-tab=chat]:not(.typing) #char{width:128px;height:168px}
   body[data-tab=chat]:not(.typing) #bubble{left:124px;font-size:14.5px;max-height:calc(100% - 66px)}
 }
+/* v2.11.3: 아이폰 키보드가 올라오면 보이는 영역에 맞춰 화면·입력창을 올림 */
+@media (max-width:1099px){
+  body.kbd nav{display:none}
+  body.kbd #composer{bottom:calc(var(--kb,0px) + 8px)}
+  body.kbd #quick{display:none}
+  body.kbd #app{margin-top:var(--vvt,0px);height:calc(100% - var(--kb,0px) - var(--vvt,0px))}
+  body.kbd[data-tab] #stage{height:84px}
+  body.kbd[data-tab] #char{width:62px;height:80px;left:10px;bottom:-6px}
+  body.kbd[data-tab] #bubble{left:78px;right:12px;top:14px;bottom:14px;max-height:none;font-size:14px;padding:8px 12px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  body.kbd[data-tab] #hud{display:none}
+  body.kbd[data-tab=chat] main{padding-bottom:90px}
+  body.kbd:not([data-tab=chat]) main{padding-bottom:24px}
+}
 @media (min-width:1100px){
   #composer .stack{width:100%;max-width:none;margin:6px 0 20px}
   #composer .stack .in{margin:0}
@@ -962,7 +975,7 @@ main{padding-bottom:170px}
 </script>
 <script>
 'use strict';
-const APP_VERSION = '2.11.2';
+const APP_VERSION = '2.11.3';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const today = () => new Date();
@@ -1232,6 +1245,7 @@ function renderMsgs() {
   const bf = box.querySelector('.brief'); if (bf) bindPlan(bf);
   box.querySelectorAll('.acard').forEach(bindCard);
   if (keepScroll !== null) { const st = keepScroll; keepScroll = null; requestAnimationFrame(() => { document.querySelector('main').scrollTop = st; }); return; }
+  if (!wideMQ.matches && document.body.dataset.tab !== 'chat') return;   // 퀘스트·설정 화면을 보는 중에는 스크롤 위치를 건드리지 않음
   requestAnimationFrame(() => { ['main', '#v-chat'].forEach(s => { const el = document.querySelector(s); el.scrollTop = el.scrollHeight; }); });
 }
 function describe(a) {
@@ -2893,7 +2907,21 @@ function firstMeet() {
   addMsg('ai', `안녕하세요, ${data.settings.userName}! 오늘부터 비서로 일하게 된 ${data.settings.name}예요 🙌\n\n저는 ${data.settings.userName}의 한 해 목표, 회사 KPI, 집안일까지 퀘스트로 만들어서 잊지 않게 챙길게요. 앱을 열면 오늘 할 일부터 챙겨 드릴게요!\n\n먼저 하나만 알려 주세요. 2027년에 꼭 이루고 싶은 목표가 뭐예요? 회사 일이든 개인 일이든 편하게 말해 주세요.`);
 }
 
+function watchKeyboard() {
+  const vv = window.visualViewport; if (!vv) return;
+  const root = document.documentElement;
+  const upd = () => {
+    const kb = matchMedia('(pointer:coarse)').matches && !wideMQ.matches ? Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop)) : 0, on = kb > 120;
+    root.style.setProperty('--kb', (on ? kb : 0) + 'px'); root.style.setProperty('--vvt', (on ? Math.round(vv.offsetTop) : 0) + 'px');
+    const was = document.body.classList.contains('kbd'); document.body.classList.toggle('kbd', on);
+    const a = document.activeElement;
+    if (on && !was && a && a.closest && a.closest('main')) setTimeout(() => { try { a.scrollIntoView({ block: 'center' }); } catch (e) {} }, 80);
+  };
+  vv.addEventListener('resize', upd); vv.addEventListener('scroll', upd);
+}
+
 function boot() {
+  watchKeyboard();
   document.body.dataset.tab = 'chat';
   document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
     document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
