@@ -398,11 +398,24 @@ main{padding-bottom:170px}
   body[data-tab=chat]:not(.typing) #char{width:128px;height:168px}
   body[data-tab=chat]:not(.typing) #bubble{left:124px;font-size:14.5px;max-height:calc(100% - 66px)}
 }
+/* v2.12: 받은 업무 분류 · 하위 할 일 · 쟈비스에 알리기 */
+.ws{margin-top:6px;border-top:1px solid var(--line);padding-top:2px}
+.ws .f{margin:12px 0 6px}
+.ws .wrow,.estg{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:6px 0}
+.ws .wrow .inp{flex:1;min-width:0}
+.ws .chkl{display:flex;gap:8px;align-items:center;font-size:13.5px;margin:8px 0;flex-wrap:wrap}.ws .chkl input[type=checkbox]{width:18px;height:18px}
+.wsub{display:flex;gap:8px;align-items:center;padding:4px 0}.wsub label{flex:1;display:flex;gap:8px;align-items:center;font-size:14.5px;min-width:0}.wsub label span{overflow-wrap:anywhere}
+.wsub input[type=checkbox],.wsp input{width:20px;height:20px;flex:none}.wsub.on label span{text-decoration:line-through;color:var(--faint)}
+.wsub .inp{width:64px;flex:none;padding:6px 8px}.wsp{display:flex;gap:8px;align-items:center;padding:4px 0;font-size:14.5px}.wsp small{color:var(--faint)}
+.x{background:transparent;border:0;color:var(--faint);font-size:13px;padding:6px 8px;cursor:pointer}
+.estg{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.estg label{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--sub)}.estg .inp{padding:8px}
 /* v2.11.3: 아이폰 키보드가 올라오면 보이는 영역에 맞춰 화면·입력창을 올림 */
 @media (max-width:1099px){
   body.kbd nav{display:none}
   body.kbd #composer{bottom:calc(var(--kb,0px) + 8px)}
   body.kbd #quick{display:none}
+  body.kbd #modal{top:var(--vvt,0px);bottom:var(--kb,0px);padding:8px}
+  body.kbd #modal .box{max-height:100%}
   body.kbd #app{margin-top:var(--vvt,0px);height:calc(100% - var(--kb,0px) - var(--vvt,0px))}
   body.kbd[data-tab] #stage{height:84px}
   body.kbd[data-tab] #char{width:62px;height:80px;left:10px;bottom:-6px}
@@ -968,14 +981,99 @@ main{padding-bottom:170px}
     return [['measure', '측정 기준'], ['target', '목표값'], ['due', '기한'], ['checkpoint', '중간 점검일']].filter(([k]) => !a[k]).map(([, l]) => l);
   }
 
+  // ---- 쟈비스 ↔ 개인비서 연결 (연결규격 v1): 쟈비스에서_온것.json 읽기 · 분류 · 개인비서에서_보낸것_*.json 만들기 ----
+  const LINK_KINDS = ['보고 준비', '회의', '문서 작성', '검토', '회신 대기', '기타'];
+  const LINK_AREAS = ['교육', '조직문화', '채용 지원', '북미', '기타'];
+  const LINK_EST = { '보고 준비': 90, '회의': 60, '문서 작성': 90, '검토': 45, '회신 대기': 15, '기타': 60 };
+  const LINK_KW = {
+    kind: [['회신 대기', /회신|답변|답신|대기/], ['회의', /회의|미팅|면담|간담|워크숍|워크샵|설명회/], ['문서 작성', /작성|기안|초안|수립|제작|기획안/], ['보고 준비', /보고|브리핑|발표/], ['검토', /검토|확인|리뷰|검수|점검|검증/]],
+    area: [['북미', /북미|미국|오하이오|ohio|미주|출장/], ['채용 지원', /채용|면접|입사|공고|지원자|인턴/], ['조직문화', /조직문화|문화|소통|캠페인|몰입|행사/], ['교육', /교육|연수|훈련|러닝|lms|강의|과정/]]
+  };
+  const LINK_SUBS = { '보고 준비': ['자료·수치 모으기', '보고서 초안 쓰기', '검토하고 고치기', '보고하기'], '회의': ['안건·자료 준비', '회의 진행', '결과 정리·공유'],
+    '문서 작성': ['자료 모으기', '초안 쓰기', '고치기', '제출·결재'], '검토': ['내용 읽어 보기', '의견 정리', '회신하기'], '회신 대기': ['회신 독촉 연락', '받은 내용 확인'], '기타': ['할 일 나누기', '진행하기', '마무리'] };
+  const lkS = (x, n) => String(x == null ? '' : x).replace(/[\u0000-\u001f]/g, ' ').slice(0, n);
+  const lkD = x => /^\d{4}-\d{2}-\d{2}/.test(String(x || '')) ? String(x).slice(0, 10) : '';
+  const linkValid = o => !!o && typeof o === 'object' && o.kind === 'jarvis-to-pa' && Array.isArray(o.items);
+  function linkCards(o) {
+    if (!linkValid(o)) return [];
+    const me = lkS(o.me, 20), out = [];
+    o.items.slice(0, 300).forEach(it => {
+      if (!it || typeof it !== 'object' || !it.id || !it.title) return;
+      const sens = it.sens ? 1 : 0, role = it.role === 'collab' ? 'collab' : 'owner';
+      const c = { src: 'link', key: lkS(it.key || 'c:' + it.id, 40), id: lkS(it.id, 40), no: lkS(it.no, 20), title: lkS(it.title, 120), cat: lkS(it.cat, 40), catCode: lkS(it.catCode, 20),
+        stage: lkS(it.stage, 20) || 'writing', stageName: lkS(it.stageName, 20), due: lkD(it.due), role, owner: lkS(it.owner, 20), collab: role === 'collab' ? [me] : [], boss: it.boss ? 1 : 0,
+        pj: it.pj && typeof it.pj === 'object' ? { t: lkS(it.pj.t, 80), due: lkD(it.pj.due) } : null, sentAt: lkS(it.sentAt, 20), updatedAt: lkS(it.updatedAt, 20), doneAt: lkD(it.doneAt), hidden: sens, dr: 0,
+        requester: '', next: '', todo: [], ms: [], ev: [] };
+      if (!sens) {
+        c.requester = lkS(it.requester, 20); c.next = lkS(it.next, 120);
+        c.todo = (Array.isArray(it.todo) ? it.todo : []).slice(0, 12).map(t => ({ t: lkS(t && t.t, 80), d: t && t.d ? 1 : 0, e: lkD(t && t.e) })).filter(t => t.t);
+        c.ms = (Array.isArray(it.ms) ? it.ms : []).slice(0, 20).map(m => ({ t: lkS(m && m.t, 60), d: lkD(m && m.d) })).filter(m => m.t && m.d);
+        c.ev = (Array.isArray(it.ev) ? it.ev : []).slice(0, 20).map(m => ({ d: lkD(m && m.d), t: lkS(m && m.t, 60) })).filter(m => m.t && m.d);
+      }
+      out.push(c);
+    });
+    return out;
+  }
+  // 받은 파일을 이전 상태에 합침. 쟈비스에서 빠진 업무는 gone에 남겨 개인비서 쪽 하위 할 일을 지우지 않음.
+  function linkApply(prev, o, nowIso) {
+    const cards = linkCards(o), ids = new Set(cards.map(c => c.id)), now = String(nowIso || '').slice(0, 19).replace('T', ' ');
+    const gone = Object.assign({}, (prev && prev.gone) || {}), old = (prev && prev.cards) || [];
+    ids.forEach(id => { delete gone[id]; });
+    (Array.isArray(o.removed) ? o.removed : []).slice(0, 200).forEach(r => {
+      const id = lkS(r && r.id, 40); if (!id || ids.has(id)) return; const oc = old.find(c => c.id === id);
+      gone[id] = { at: lkS((r && r.at) || now, 19), t: oc ? oc.title : (gone[id] && gone[id].t) || '' };
+    });
+    old.forEach(c => { if (!ids.has(c.id) && c.stage !== 'done' && !gone[c.id]) gone[c.id] = { at: now, t: c.title }; });
+    const gk = Object.keys(gone).sort((a, b) => (gone[a].at < gone[b].at ? 1 : -1)); gk.slice(100).forEach(k => { delete gone[k]; });
+    const ev = [];
+    cards.forEach(c => { c.ev.forEach(e => ev.push({ d: e.d, t: e.t, s: '행사' })); c.ms.forEach(m => ev.push({ d: m.d, t: m.t, s: '일정' })); });
+    const seen = new Set(), evs = ev.filter(e => { const k = e.d + '|' + e.t; if (seen.has(k)) return false; seen.add(k); return true; });
+    return { at: lkS(o.at, 20), me: lkS(o.me, 20), cards, gone, ev: evs };
+  }
+  const linkIsKpi = c => /kpi/i.test([c.cat, c.catCode, c.pj && c.pj.t].filter(Boolean).join(' '));
+  // 종류·영역·예상 시간: 직접 고친 값 > 내가 기억시킨 규칙 > 자동(낱말 보기)
+  function linkClassify(c, meta, rules) {
+    meta = meta || {}; rules = rules || {};
+    const text = [c.title, c.cat, c.pj && c.pj.t].filter(Boolean).join(' ').toLowerCase();
+    const pick = (f, auto) => {
+      if (meta[f]) return { v: meta[f], by: '직접', w: '' };
+      const ur = (rules[f] || []).slice().reverse().find(r => r && r.w && text.includes(String(r.w).toLowerCase()));
+      if (ur) return { v: ur.v, by: '규칙', w: ur.w };
+      const a = auto.find(x => x[1].test(text)); return { v: a ? a[0] : '기타', by: '자동', w: '' };
+    };
+    const kind = pick('kind', LINK_KW.kind), area = pick('area', LINK_KW.area);
+    const est = Number(meta.est) > 0 ? Number(meta.est) : (Number((rules.est || {})[kind.v]) || LINK_EST[kind.v] || 60);
+    return { kind: kind.v, area: area.v, est, kindBy: kind.by, areaBy: area.by, kindW: kind.w, areaW: area.w };
+  }
+  function linkDefaultSubs(kind, est) {
+    const list = LINK_SUBS[kind] || LINK_SUBS['기타'], each = Math.max(5, Math.round((Number(est) || 60) / list.length / 5) * 5);
+    return list.map(t => ({ t, e: each }));
+  }
+  // 제목 끝쪽의 낱말 하나(규칙으로 기억시킬 후보)
+  const linkWord = title => { const w = String(title || '').replace(/[()\[\]{}"'“”‘’·,.!?]/g, ' ').split(/\s+/).filter(x => x.length >= 2); return w.length ? w[w.length - 1].slice(0, 12) : ''; };
+  const OUT_NOTE = 300, OUT_MAX = 30;
+  const linkStamp = d => { d = d || new Date(); const z = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}`; };
+  const linkOutName = d => { d = d || new Date(); const z = n => String(n).padStart(2, '0'); return `개인비서에서_보낸것_${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.json`; };
+  function linkOutItem(op, f) {
+    f = f || {}; const note = lkS(f.note, OUT_NOTE).trim(), it = { op, uid: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8) };
+    if (op === 'new') { const t = lkS(f.title, 100).trim(); if (!t) return null; it.title = t; it.due = lkD(f.due); it.note = note; return it; }
+    if (!['status', 'blocked', 'note'].includes(op) || !f.id) return null;
+    it.id = lkS(f.id, 40);
+    if (op === 'status') { it.stage = 'done'; it.note = note; } else { if (!note) return null; it.note = note; }
+    return it;
+  }
+  function linkOutPayload(items, d) {
+    return { app: '개인비서', to: 'SLB AI 인사팀', kind: 'pa-to-jarvis', ver: 1, at: linkStamp(d), items: (items || []).slice(0, OUT_MAX).map(x => Object.assign({}, x, { note: x.note == null ? undefined : lkS(x.note, OUT_NOTE) })) };
+  }
+
   const api = { pd, ymd, dayDiff, addDays, uid, TYPE_LABEL, questStatus, pickToday, coinsFor, salary, levelFrom, toneFor,
-    overCapacity, restSignal, moodFor, welcomeBack, verifyFeedback, parseAI, b64encode, b64decode, classifyFeedback, defaultData, summarizeForAI, planTimeline, workPlan, tomorrow, periodKey, repeatDue, repeatDone, repeatText, periodName, guessRepeat, isoWeek, settleTarget, kpiMissing, trackChanges, mergeData, periodStrip, parseFrom, fromOf, streakInfo, habitMonth, monthHeat, weekReport, weekStartOf, parseQuick, matrixOf };
+    overCapacity, restSignal, moodFor, welcomeBack, verifyFeedback, parseAI, b64encode, b64decode, classifyFeedback, defaultData, summarizeForAI, planTimeline, workPlan, tomorrow, periodKey, repeatDue, repeatDone, repeatText, periodName, guessRepeat, isoWeek, settleTarget, kpiMissing, trackChanges, mergeData, periodStrip, parseFrom, fromOf, streakInfo, habitMonth, monthHeat, weekReport, weekStartOf, parseQuick, matrixOf, LINK_KINDS, LINK_AREAS, LINK_EST, linkValid, linkCards, linkApply, linkIsKpi, linkClassify, linkDefaultSubs, linkWord, linkStamp, linkOutName, linkOutItem, linkOutPayload, OUT_MAX, OUT_NOTE };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Core = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 </script>
 <script>
 'use strict';
-const APP_VERSION = '2.11.3';
+const APP_VERSION = '2.12.0';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const today = () => new Date();
@@ -1769,10 +1867,10 @@ async function addQuestManual() {
 /* ---------- 쟈비스 인사팀 현황 (읽기 전용 · 이 기기에만 보관 · 동기화/AI 전송 안 함) ---------- */
 const TEAMK = 'jarvis.team', TEAMME = 'jarvis.teamMe';
 const TSTAGE = { intake: '접수', writing: '작성 중', review: '검토 중', approval: '승인 대기', done: '완료' };
-let team = null, teamHandle = null, teamLive = false, teamLast = 0;
+let team = null, teamOld = null, teamHandle = null, teamLive = false, teamLast = 0;
 const teamValid = o => !!o && typeof o === 'object' && Array.isArray(o.cards) && Array.isArray(o.members);
-function teamLoad() { try { const o = JSON.parse(localStorage.getItem(TEAMK) || 'null'); team = o && Array.isArray(o.cards) && Array.isArray(o.ev) ? o : null; } catch (e) { team = null; } if (team) teamStageTrack(); }
-function isMine(c) { const me = teamMe(); return !!me && ((c.owner || '').includes(me) || (c.collab || []).some(n => String(n).includes(me))); }
+function teamLoad() { try { const o = JSON.parse(localStorage.getItem(TEAMK) || 'null'); teamOld = o && Array.isArray(o.cards) && Array.isArray(o.ev) ? o : null; } catch (e) { teamOld = null; } linkLoad(); teamBuild(); if (team) teamStageTrack(); }
+function isMine(c) { if (c.src === 'link') return true; if (jv) return false; const me = teamMe(); return !!me && ((c.owner || '').includes(me) || (c.collab || []).some(n => String(n).includes(me))); }
 function teamMe() { try { return localStorage.getItem(TEAMME) || '양동관'; } catch (e) { return '양동관'; } }
 function teamTrim(o) {
   return { at: o.at || '', ver: o.ver || '', members: o.members.length,
@@ -1782,10 +1880,41 @@ function teamTrim(o) {
 function teamIngest(text, quiet, poll) {
   let o; try { o = JSON.parse(text); } catch (e) { if (!quiet) toast('파일을 읽을 수 없어요'); return false; }
   if (!teamValid(o)) { if (!quiet) toast('쟈비스의 모바일_현황.json이 아니에요'); return false; }
-  team = teamTrim(o); teamStageTrack();
-  try { localStorage.setItem(TEAMK, JSON.stringify(team)); } catch (e) { if (!quiet) toast('이 기기에 저장하지 못했어요'); }
+  teamOld = teamTrim(o); teamBuild(); teamStageTrack();
+  try { localStorage.setItem(TEAMK, JSON.stringify(teamOld)); } catch (e) { if (!quiet) toast('이 기기에 저장하지 못했어요'); }
   if (poll) { renderBoard(); renderQuests(); toast('쟈비스 현황이 업데이트됐어요'); } else { renderTeamViews(); if (!quiet) toast('인사팀 현황을 불러왔어요'); }
   return true;
+}
+/* ---------- 쟈비스 연결 파일 (쟈비스에서_온것.json): 보내기로 한 내 업무만. 읽기 전용 · 이 기기에만 보관 · 동기화/AI 전송 안 함 ---------- */
+const LINKK = 'jarvis.link', LINKF = '쟈비스에서_온것.json';
+let jv = null, linkLast = 0, linkBusy = false, linkInfo = '';
+function linkLoad() { try { const o = JSON.parse(localStorage.getItem(LINKK) || 'null'); jv = o && Array.isArray(o.cards) ? o : null; } catch (e) { jv = null; } }
+// 예전 방식(모바일_현황.json 전체)과 새 연결 파일을 합친 목록. 연결 파일이 있으면 "내 업무"는 연결 파일에 든 것만.
+function teamBuild() {
+  if (!teamOld && !jv) { team = null; return; }
+  if (!jv) { team = teamOld; return; }
+  const base = teamOld || { at: '', ver: '', members: 0, cards: [], ev: [] }, ids = new Set(jv.cards.map(c => c.id)), ev = base.ev.slice();
+  (jv.ev || []).forEach(e => { if (!ev.some(x => x.d === e.d && x.t === e.t)) ev.push(e); });
+  team = Object.assign({}, base, { at: base.at || jv.at, cards: [...jv.cards, ...base.cards.filter(c => !ids.has(c.id))], ev, link: true });
+}
+async function linkPoll(user) {
+  if (!dirH || !dirOK || linkBusy) { if (user) toast(dirH ? '저장 폴더 연결이 끊겨 있어요. "다시 연결"을 눌러 주세요' : '저장 폴더를 먼저 연결해 주세요'); return false; }
+  linkBusy = true;
+  try {
+    let fh; try { fh = await dirH.getFileHandle(LINKF); } catch (e) { linkInfo = 'none'; if (user) toast('쟈비스에서_온것.json이 아직 없어요'); return false; }
+    const f = await fh.getFile();
+    if (!user && jv && f.lastModified === linkLast) { linkInfo = 'ok'; return true; }
+    if (f.size > 3e6) { linkInfo = 'bad'; return false; }
+    let o; try { o = JSON.parse(await f.text()); } catch (e) { linkInfo = 'bad'; return false; }   // 쟈비스가 쓰는 중이면 다음 확인 때 다시 읽음
+    if (!Core.linkValid(o)) { linkInfo = 'bad'; if (user) toast('쟈비스 연결 파일 형식이 아니에요'); return false; }
+    const before = jv ? JSON.stringify(jv.cards) : '', first = !jv;
+    jv = Core.linkApply(jv, o, new Date().toISOString()); linkLast = f.lastModified; linkInfo = 'ok';
+    try { localStorage.setItem(LINKK, JSON.stringify(jv)); } catch (e) {}
+    teamBuild(); teamStageTrack(); renderTeamViews();
+    if (user) toast(`쟈비스에서 받은 업무 ${jv.cards.length}건을 읽었어요`);
+    else if (!first && before !== JSON.stringify(jv.cards)) toast('쟈비스에서 내 업무가 업데이트됐어요');
+    return true;
+  } catch (e) { linkInfo = 'err'; return false; } finally { linkBusy = false; }
 }
 function teamIdb(mode, fn) {
   return new Promise((res, rej) => { const r = indexedDB.open('jarvis-h', 1); r.onupgradeneeded = () => r.result.createObjectStore('h'); r.onerror = () => rej(r.error);
@@ -2174,11 +2303,11 @@ function matrixHTML() {
   data.quests.filter(q => q.status !== 'done' && !q.repeat && q.type !== 'main').forEach(q =>
     box[Core.matrixOf(q, d, data.quests) - 1].push(`<button class="mxi" ${OPEN(q.id)}><b>${esc(q.title)}</b><small>${AREA(q)}${q.due ? ' · ' + md(q.due) : ''}${q.imp === true ? ' · 중요 표시' : ''}</small></button>`));
   if (team) team.cards.filter(c => c.stage !== 'done' && isMine(c)).forEach(c => {
-    const urg = c.due && c.due <= soon, imp = tw.imp && tw.imp[c.id] !== undefined ? tw.imp[c.id] : !!c.boss;
-    box[(imp ? 0 : 2) + (urg ? 0 : 1)].push(`<button class="mxi" data-next="${esc(c.id)}"><b>${c.hidden ? '🔒 ' : ''}${esc(c.title)}</b><small><span class="jv">쟈비스</span>${c.due ? ' · ' + md(c.due) : ''}${c.due && c.due < t ? ' · 지남' : ''}</small></button>`);
+    const urg = c.due && c.due <= soon, imp = impOf(c);
+    box[(imp ? 0 : 2) + (urg ? 0 : 1)].push(`<button class="mxi" data-next="${esc(c.id)}"><b>${c.hidden ? '🔒 ' : ''}${esc(c.title)}</b><small><span class="jv">쟈비스</span> · ${esc(workOf(c).kind)}${c.due ? ' · ' + md(c.due) : ''}${c.due && c.due < t ? ' · 지남' : ''}${wmGet(c.id).on ? ' · ' + md(wmGet(c.id).on) + ' 예정' : ''}</small></button>`);
   });
   return `<div class="mx">${MX.map(([h, s], i) => `<div class="mxb q${i + 1}"><div class="mxh"><b>${h}</b><span>${s}</span></div>${box[i].join('') || '<div class="hint" style="margin:4px 2px">없어요</div>'}</div>`).join('')}</div>
-    <div class="hint" style="margin:8px 4px">급함: 기한이 2일 안이거나 위험. 중요: 연간 목표·KPI에 딸린 일, 본부장 지시(쟈비스), 또는 퀘스트를 눌러 "중요"로 표시한 일.</div>`;
+    <div class="hint" style="margin:8px 4px">급함: 기한이 2일 안이거나 위험. 중요: 연간 목표·KPI에 딸린 일, 본부장 지시·KPI 연결(쟈비스), 또는 눌러서 "중요"로 표시한 일.</div>`;
 }
 
 /* ---------- 빠른 입력 (AI 없이) ---------- */
@@ -2300,11 +2429,11 @@ async function dirPick() {
     return modal('쟈비스 업무 폴더예요', '<p class="hint" style="margin-top:0">고른 폴더는 쟈비스가 쓰는 업무 폴더예요. 그 안에 넣으면 쟈비스 자료와 섞일 수 있어요. 쟈비스 폴더 <b>옆</b>(같은 위치)에 <b>개인비서</b> 폴더를 새로 만들고 그 폴더를 골라 주세요.</p>', []);
   dirH = h; dirOK = true; dirMetaSet({ name: h.name });
   try { await teamIdb('readwrite', s => s.put(h, 'dir')); } catch (e) {}
-  const ok = await dirSync(true); if (ok) inboxScan(); renderSet(); toast(ok ? `"${h.name}" 폴더에 저장을 시작했어요` : dirErr);
+  const ok = await dirSync(true); if (ok) inboxScan(); linkPoll(); renderSet(); toast(ok ? `"${h.name}" 폴더에 저장을 시작했어요` : dirErr);
 }
 async function dirReconnect() {
   if (!dirH) return dirPick();
-  try { if ((await dirH.requestPermission({ mode: 'readwrite' })) === 'granted') { dirOK = true; await dirSync(true); inboxScan(); toast('저장 폴더에 다시 연결했어요'); } } catch (e) { toast('연결하지 못했어요. 폴더를 다시 골라 주세요'); }
+  try { if ((await dirH.requestPermission({ mode: 'readwrite' })) === 'granted') { dirOK = true; await dirSync(true); inboxScan(); linkPoll(); toast('저장 폴더에 다시 연결했어요'); } } catch (e) { toast('연결하지 못했어요. 폴더를 다시 골라 주세요'); }
   renderDirState(); if (document.body.classList.contains('d-set')) renderSet();
 }
 async function dirManual() {
@@ -2326,7 +2455,7 @@ function renderDirState() {
 async function dirInit() {
   try { const h = await teamIdb('readonly', s => s.get('dir')); if (!h) return; dirH = h;
     dirOK = (await h.queryPermission({ mode: 'readwrite' })) === 'granted';
-    renderDirState(); if (dirOK) { await dirSync(); inboxScan(); } } catch (e) {}
+    renderDirState(); if (dirOK) { await dirSync(); inboxScan(); linkPoll(); } } catch (e) {}
 }
 /* 백업 파일(개인비서_최신.json · 백업/*.json · 예전 '백업 내려받기' 파일) 불러오기 */
 async function restoreFrom(o) {
@@ -2337,7 +2466,7 @@ async function restoreFrom(o) {
   const withV = !!($('#rsV') && $('#rsV').checked);
   if (dirOK) { try { await dirWrite(`수동_되살리기전_${T()}_${Date.now() % 100000}.json`, JSON.stringify(backupPayload(), null, 1), BKD); } catch (e) {} }
   data = migrate(d);
-  if (wrap && o.teamWork && typeof o.teamWork === 'object') { tw = o.teamWork; twSave(); }
+  if (wrap && o.teamWork && typeof o.teamWork === 'object') { tw = o.teamWork; twFix(); twSave(); }
   if (withV && o.vault && o.vault.ct) { try { localStorage.setItem(VK, JSON.stringify(o.vault)); vLock(); } catch (e) {} }
   save(); renderAll(); toast('백업으로 되살렸어요');
 }
@@ -2445,9 +2574,9 @@ function teamHTML() {
   const mine = isMine;
   const late = c => c.due && c.due < d;
   const byDue = (a, b) => (a.due || '9999') < (b.due || '9999') ? -1 : 1;
-  const sn = c => c.dr ? '완료 승인 대기' : (TSTAGE[c.stage] || c.stage);
+  const sn = c => c.dr ? '완료 승인 대기' : (TSTAGE[c.stage] || c.stageName || c.stage);
   const md = x => x ? `${+x.slice(5, 7)}/${+x.slice(8, 10)}` : '';
-  const row = (c, withNext) => { const sd = stallDays(c); return `<div class="trow ${withNext ? 'click' : ''}" ${withNext ? `data-next="${esc(c.id)}" tabindex="0" role="button"` : ''}><b>${c.hidden ? '🔒 ' : ''}${esc(c.title)}</b>${withNext && sd ? ` <span class="hint stall">${sd}일째 ${sn(c)}</span>` : ''}<span class="hint">${esc(c.owner || '담당 미정')} · ${sn(c)}${c.due ? ` · <span class="${late(c) ? 'late' : ''}">${late(c) ? '마감 지남 ' : '~'}${md(c.due)}</span>` : ''}${withNext && c.next ? ` · ${esc(c.next)}` : ''}</span></div>`; };
+  const row = (c, withNext) => { const sd = stallDays(c); return `<div class="trow ${withNext ? 'click' : ''}" ${withNext ? `data-next="${esc(c.id)}" tabindex="0" role="button"` : ''}><b>${c.hidden ? '🔒 ' : ''}${esc(c.title)}</b>${withNext && sd ? ` <span class="hint stall">${sd}일째 ${sn(c)}</span>` : ''}<span class="hint">${esc(c.owner || '담당 미정')} · ${sn(c)}${withNext ? ' · ' + esc(workOf(c).kind) + (subsOf(c.id) ? ' · 하위 ' + subsOf(c.id) : '') : ''}${c.due ? ` · <span class="${late(c) ? 'late' : ''}">${late(c) ? '마감 지남 ' : '~'}${md(c.due)}</span>` : ''}${withNext && c.next ? ` · ${esc(c.next)}` : ''}</span></div>`; };
   const myList = act.filter(mine).sort(byDue), others = act.filter(c => !mine(c) && c.due && c.due <= soon).sort(byDue);
   const evs = team.ev.filter(e => e.d >= d && e.d <= Cr.ymd(Cr.addDays(now, 14))).sort((a, b) => a.d < b.d ? -1 : 1);
   const stat = (n, l, bad) => `<div><b class="${bad && n ? 'late' : ''}">${n}</b><span>${l}</span></div>`;
@@ -2457,25 +2586,191 @@ function teamHTML() {
     ${myList.length ? `<div class="tt">내 업무 ${myList.length}건</div><div class="group">${myList.slice(0, 8).map(c => row(c, 1)).join('')}</div>` : (me ? `<div class="hint" style="margin:6px 4px">"${esc(me)}" 이름으로 맡은 업무가 없어요. 설정에서 이름을 확인해 보세요.</div>` : '')}
     ${others.length ? `<div class="tt">팀 마감 지남·임박</div><div class="group">${others.slice(0, 6).map(c => row(c, 0)).join('')}</div>` : ''}
     ${evs.length ? `<div class="tt">다가오는 일정</div><div class="group">${evs.slice(0, 6).map(e => `<div class="trow"><b>${esc(e.t)}</b><span class="hint">${md(e.d)}${e.s ? ' · ' + esc(e.s) : ''}</span></div>`).join('')}</div>` : ''}
-    <div class="hint" style="margin:8px 4px">쟈비스${team.ver ? ' v' + esc(team.ver) : ''} · ${at} 기준 · 읽기 전용 · ${teamLive ? '실시간 연결 (15초마다 확인)' : '자동 갱신 꺼짐, 새로고침을 누르면 연결돼요'}${age >= 2 ? ` · <span class="late">${age}일 전 자료예요</span>` : ''}</div>
+    ${outHTML()}
+    <div class="hint" style="margin:8px 4px">쟈비스${team.ver ? ' v' + esc(team.ver) : ''} · ${at} 기준${jv ? ` · 개인비서 연결 ${jv.cards.length}건` : ''} · 읽기 전용 · ${teamLive ? '실시간 연결 (15초마다 확인)' : '자동 갱신 꺼짐, 새로고침을 누르면 연결돼요'}${age >= 2 ? ` · <span class="late">${age}일 전 자료예요</span>` : ''}</div>
     <div class="tft"><button class="btn sm" data-team="refresh">새로고침</button><button class="btn ghost sm" data-team="pick">다른 파일</button><button class="btn ghost sm" data-team="clear">지우기</button></div></div>`;
 }
 function bindTeam(el) {
   el.querySelectorAll('[data-team]').forEach(b => b.onclick = async () => {
     const k = b.dataset.team;
     if (k === 'pick') return teamPick();
-    if (k === 'refresh') { await teamRefresh(true); return; }
-    if (k === 'clear') { team = null; try { localStorage.removeItem(TEAMK); } catch (e) {} renderTeamViews(); }
+    if (k === 'refresh') { if (jv) await linkPoll(true); if (teamOld || !jv) await teamRefresh(true); return; }
+    if (k === 'clear') { teamOld = null; teamBuild(); try { localStorage.removeItem(TEAMK); } catch (e) {} renderTeamViews(); }
   });
   el.querySelectorAll('[data-next]').forEach(r => { r.onclick = () => nextStep(r.dataset.next); r.onkeydown = e => { if (e.key === 'Enter') nextStep(r.dataset.next); }; });
+  bindLink(el);
 }
 
 /* ---------- 일하는 모드: 오늘 계획(쟈비스 업무 + 퀘스트) · 정체 감지 · 집중 · 하루 마무리 ----------
    쟈비스 업무에 대한 내 계획(예상 시간, 오늘 넣기/빼기, 단계 변화 기록)은 이 기기에만 저장하고 동기화·AI로 보내지 않음 */
 const TWK = 'jarvis.teamWork';
-let tw = (() => { const b = { est: {}, stage: {}, plan: {}, carry: {}, paid: [], wrap: '', focus: {} }; try { return Object.assign(b, JSON.parse(localStorage.getItem(TWK) || '{}')); } catch (e) { return b; } })();
+let tw = (() => { const b = { est: {}, stage: {}, plan: {}, carry: {}, paid: [], wrap: '', focus: {}, imp: {}, meta: {}, out: [], sent: [], rules: { kind: [], area: [], est: {}, areas: [] } }; try { return Object.assign(b, JSON.parse(localStorage.getItem(TWK) || '{}')); } catch (e) { return b; } })();
 const twSave = () => { try { localStorage.setItem(TWK, JSON.stringify(tw)); } catch (e) {} };
 const stageKey = c => c.dr ? 'dr' : c.stage;
+/* ---------- 받은 업무 분류 · 하위 할 일 · 쟈비스에 알리기 (연결규격 v1) — 이 기기에만 저장, 쟈비스로는 "보내기"를 눌러야만 나감 ---------- */
+function twFix() { tw.imp = tw.imp || {}; tw.meta = tw.meta || {}; tw.out = tw.out || []; tw.sent = tw.sent || []; tw.rules = Object.assign({ kind: [], area: [], est: {}, areas: [] }, tw.rules || {}); }
+twFix();
+const wmGet = id => tw.meta[id] || {};
+const wm = id => (tw.meta[id] = tw.meta[id] || {});
+const areasList = () => Core.LINK_AREAS.slice(0, -1).concat(tw.rules.areas || [], '기타');
+const workOf = c => Core.linkClassify(c, wmGet(c.id), tw.rules);
+const impOf = c => tw.imp[c.id] !== undefined ? !!tw.imp[c.id] : (!!c.boss || Core.linkIsKpi(c));
+function estOf(c) {
+  const own = Number(tw.est[c.id]); if (own > 0) return own;
+  const left = (wmGet(c.id).subs || []).filter(s => !s.d); if (left.length) return Math.max(5, left.reduce((a, s) => a + (Number(s.e) || 15), 0));
+  return workOf(c).est;
+}
+const subsOf = id => { const s = wmGet(id).subs || []; return s.length ? `${s.filter(x => x.d).length}/${s.length}` : ''; };
+function ruleSet(f, w, v) { w = String(w || '').trim().slice(0, 30); if (!w) return; const r = (tw.rules[f] = (tw.rules[f] || []).filter(x => x.w !== w)); r.push({ w, v }); if (r.length > 60) r.shift(); twSave(); }
+const sentMark = id => { const lim = Date.now() - 3 * 864e5; return tw.sent.slice().reverse().find(s => (s.ids || []).includes(id) && s.ts > lim); };
+const OPL = { status: '끝났어요', blocked: '막혔어요', note: '메모', new: '팀 업무로 올리기' };
+
+/* AI에는 한 번 눌렀을 때만, 제목·마감·할 일만 보냄 (급여·평가 분류는 버튼 자체가 없음) */
+async function aiOnce(sys, user) {
+  const prov = cfg.prov || 'gpt'; if (!aiReady(prov)) throw new Error('NOKEY');
+  const model = cfg.model || (prov === 'gpt' ? 'gpt-6.2-sol' : 'claude-sonnet-5-5');
+  if (prov === 'gpt') return callGPT(model, [{ role: 'system', content: sys }, { role: 'user', content: user }]);
+  const turns = [{ role: 'user', content: user }];
+  return cfg.cmode === 'api' ? callClaudeAPI(model, sys, turns) : callBridge(model, sys, turns);
+}
+async function aiSubs(c) {
+  if (c.hidden) throw new Error('SENS');
+  const w = workOf(c), todo = (c.todo || []).filter(x => !x.d).map(x => x.t).join(', ');
+  const sys = '당신은 인사팀 업무를 오늘부터 할 수 있는 작은 일로 나누는 비서입니다. 반드시 JSON 한 덩어리만 답하세요: {"subs":[{"t":"할 일(25자 이내)","e":분}]}. 3~6개, 순서대로, 각 5~120분.';
+  const user = `업무: ${c.title}\n종류: ${w.kind}\n영역: ${w.area}\n마감: ${c.due || '없음'}\n전체 예상 시간: ${estOf(c)}분\n쟈비스에 적힌 남은 할 일: ${todo || '없음'}`;
+  const text = await aiOnce(sys, user), m = /\{[\s\S]*\}/.exec(String(text || '')); let o = null;
+  try { o = JSON.parse(m ? m[0] : text); } catch (e) {}
+  const list = o && Array.isArray(o.subs) ? o.subs : [];
+  return list.slice(0, 8).map(s => ({ t: String(s && s.t || '').slice(0, 40).trim(), e: Math.max(5, Math.min(240, Math.round(Number(s && s.e) / 5) * 5 || 15)) })).filter(s => s.t);
+}
+function workSheetHTML(c) {
+  const w = workOf(c), m = wmGet(c.id), sm = sentMark(c.id);
+  const sel = (id, list, cur) => `<select class="inp" id="${id}">${list.map(k => `<option ${k === cur ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select>`;
+  return `<div class="ws">
+    ${sm ? `<div class="hint" style="color:var(--accent);font-weight:600">쟈비스에 "${esc(OPL[sm.ops && sm.ops[c.id] || 'note'])}" 알림을 보냈어요 (쟈비스에서 반영 확인 대기)</div>` : ''}
+    <div class="f">분류 <span class="hint" id="wsBy"></span></div>
+    <div class="wrow">${sel('wsKind', Core.LINK_KINDS, w.kind)}${sel('wsArea', areasList(), w.area)}<input class="inp" id="wsEst" type="number" min="5" step="5" value="${estOf(c)}" aria-label="예상 시간(분)" style="max-width:84px"><span class="hint" style="margin:0">분</span></div>
+    <label class="chkl"><input type="checkbox" id="wsRem" checked><span>다음에도 같게 — 제목에 <input class="inp" id="wsWord" value="${esc(Core.linkWord(c.title))}" style="width:92px;padding:6px 8px" aria-label="기억할 낱말"> 가 있으면 이 종류로</span></label>
+    <div class="f">하위 할 일 <span class="hint" id="wsSubN"></span></div><div id="wsSubs"></div>
+    <div class="wrow"><input class="inp" id="wsSubIn" placeholder="하위 할 일 추가" maxlength="40" autocomplete="off"><button class="btn sm" id="wsSubAdd">추가</button></div>
+    <div class="wrow"><button class="btn ghost sm" id="wsSubTpl">기본 틀 넣기</button>${c.hidden ? '<span class="hint" style="margin:0">급여·평가 분류는 AI로 나누지 않아요</span>' : '<button class="btn ghost sm" id="wsSubAI">AI로 나누기</button>'}</div>
+    ${c.hidden ? '' : '<div class="hint" style="margin-top:2px">AI로 나누기를 누를 때만 이 업무의 제목·마감·남은 할 일이 AI로 가요.</div>'}
+    <div id="wsAI"></div>
+    <div class="f">배치</div>
+    <div class="wrow"><input class="inp" type="date" id="wsOn" value="${esc(m.on || '')}" aria-label="하는 날"><label class="chkl" style="margin:0"><input type="checkbox" id="wsImp" ${impOf(c) ? 'checked' : ''}><span>중요</span></label></div>
+    <div class="hint">하는 날을 정하면 그날 오늘 계획에 들어와요. 급함은 마감 2일 안, 중요는 본부장 지시·KPI 연결·직접 표시예요(4칸 보기에 반영).</div>
+    <div class="f">쟈비스에 알리기 <span class="hint">보낼 목록에 담기만 해요. 보내기는 따로 눌러요</span></div>
+    <div class="wrow"><button class="btn ghost sm" data-wo="status">끝났어요</button><button class="btn ghost sm" data-wo="blocked">막혔어요</button><button class="btn ghost sm" data-wo="note">메모</button></div>
+    <div id="wsOut"></div></div>`;
+}
+function bindWork(c) {
+  const box = $('#mbox'), q = s => box.querySelector(s);
+  const by = () => { const w = workOf(c); q('#wsBy').textContent = `종류 ${w.kindBy}${w.kindW ? "('" + w.kindW + "')" : ''} · 영역 ${w.areaBy}`; };
+  const drawSubs = () => {
+    const subs = wmGet(c.id).subs || [];
+    q('#wsSubs').innerHTML = subs.map((s, i) => `<div class="wsub ${s.d ? 'on' : ''}"><label><input type="checkbox" data-si="${i}" ${s.d ? 'checked' : ''}><span>${esc(s.t)}</span></label><input class="inp" type="number" min="5" step="5" value="${Number(s.e) || 15}" data-se="${i}" aria-label="분"><button class="x" data-sx="${i}" aria-label="지우기">✕</button></div>`).join('') || '<div class="hint" style="margin:2px 0 6px">아직 없어요. 직접 쓰거나 기본 틀·AI로 나눠 보세요.</div>';
+    q('#wsSubN').textContent = subs.length ? `${subs.filter(x => x.d).length}/${subs.length} 완료` : '';
+    q('#wsSubs').querySelectorAll('[data-si]').forEach(b => b.onchange = () => { wm(c.id).subs[+b.dataset.si].d = b.checked ? 1 : 0; twSave(); drawSubs(); if (!(Number(tw.est[c.id]) > 0)) q('#wsEst').value = estOf(c); });
+    q('#wsSubs').querySelectorAll('[data-se]').forEach(b => b.onchange = () => { wm(c.id).subs[+b.dataset.se].e = Math.max(5, Math.min(480, Math.round(Number(b.value) || 15))); twSave(); });
+    q('#wsSubs').querySelectorAll('[data-sx]').forEach(b => b.onclick = () => { wm(c.id).subs.splice(+b.dataset.sx, 1); twSave(); drawSubs(); });
+  };
+  const addSubs = list => { const m = wm(c.id); m.subs = (m.subs || []).concat(list.map(s => ({ i: Core.uid(), t: s.t, e: s.e, d: 0 }))).slice(0, 30); twSave(); drawSubs(); if (!(Number(tw.est[c.id]) > 0)) q('#wsEst').value = estOf(c); };
+  by(); drawSubs();
+  q('#wsKind').onchange = e => { wm(c.id).kind = e.target.value; if (q('#wsRem').checked) ruleSet('kind', q('#wsWord').value, e.target.value); twSave(); by(); if (!(Number(tw.est[c.id]) > 0)) q('#wsEst').value = estOf(c); };
+  q('#wsArea').onchange = e => { wm(c.id).area = e.target.value; if (q('#wsRem').checked) ruleSet('area', c.cat || q('#wsWord').value, e.target.value); twSave(); by(); };
+  q('#wsEst').onchange = e => { const v = Math.max(5, Math.min(600, Math.round(Number(e.target.value) || 0))); if (v) tw.est[c.id] = v; twSave(); };
+  q('#wsOn').onchange = e => { const m = wm(c.id); if (e.target.value) m.on = e.target.value; else delete m.on; twSave(); };
+  q('#wsImp').onchange = e => { tw.imp[c.id] = e.target.checked; twSave(); };
+  const add1 = () => { const v = q('#wsSubIn').value.trim(); if (!v) return; addSubs([{ t: v.slice(0, 40), e: 15 }]); q('#wsSubIn').value = ''; q('#wsSubIn').focus(); };
+  q('#wsSubAdd').onclick = add1; q('#wsSubIn').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); add1(); } };
+  q('#wsSubTpl').onclick = () => addSubs(Core.linkDefaultSubs(workOf(c).kind, estOf(c)));
+  const ai = q('#wsSubAI');
+  if (ai) ai.onclick = async () => {
+    if (!aiAny() || !aiReady(cfg.prov || 'gpt')) return toast('AI 연결이 안 되어 있어요. "기본 틀 넣기"를 써 보세요');
+    ai.disabled = true; ai.textContent = '나누는 중…';
+    try {
+      const list = await aiSubs(c);
+      if (!list.length) throw new Error('EMPTY');
+      q('#wsAI').innerHTML = `<div class="f">AI 제안 <span class="hint">넣을 것만 체크하세요</span></div>${list.map((s, i) => `<label class="wsp"><input type="checkbox" data-ap="${i}" checked><span>${esc(s.t)} <small>${s.e}분</small></span></label>`).join('')}<div class="wrow"><button class="btn sm" id="wsApOk">선택한 것 넣기</button><button class="btn ghost sm" id="wsApNo">버리기</button></div>`;
+      q('#wsApOk').onclick = () => { addSubs(list.filter((s, i) => q(`[data-ap="${i}"]`).checked)); q('#wsAI').innerHTML = ''; };
+      q('#wsApNo').onclick = () => { q('#wsAI').innerHTML = ''; };
+    } catch (e) { toast(e.message === 'EMPTY' ? 'AI가 알아볼 수 있는 답을 주지 못했어요. 기본 틀을 써 보세요' : 'AI로 나누지 못했어요: ' + (e.message || '오류')); }
+    ai.disabled = false; ai.textContent = 'AI로 나누기';
+  };
+  box.querySelectorAll('[data-wo]').forEach(b => b.onclick = () => {
+    const op = b.dataset.wo;
+    q('#wsOut').innerHTML = `<label class="f">${esc(OPL[op])} — 쟈비스에 남길 한 줄 <span class="hint" id="woN">0/300</span></label><textarea class="inp" id="woT" maxlength="300" rows="2" placeholder="${op === 'status' ? '예) 본부장 보고 완료' : op === 'blocked' ? '예) 자료 회신 대기(인사팀 정지윤)' : '한 줄 메모'}"></textarea><div class="wrow"><button class="btn sm" id="woOk">보낼 목록에 담기</button><button class="btn ghost sm" id="woNo">취소</button></div>`;
+    const t = q('#woT'); t.oninput = () => { q('#woN').textContent = t.value.length + '/300'; }; t.focus();
+    q('#woNo').onclick = () => { q('#wsOut').innerHTML = ''; };
+    q('#woOk').onclick = () => { if (outAdd(op, c, t.value)) q('#wsOut').innerHTML = '<div class="hint" style="color:var(--accent);font-weight:600">담았어요. 설정이나 인사팀 현황의 "쟈비스에 알리기"에서 보내요.</div>'; };
+  });
+}
+function outAdd(op, c, note) {
+  if (tw.out.length >= Core.OUT_MAX) { toast(`한 번에 ${Core.OUT_MAX}건까지만 보낼 수 있어요. 먼저 보내 주세요`); return false; }
+  const it = Core.linkOutItem(op, { id: c && c.id, title: c && c.title, due: c && c.due, note });
+  if (!it) { toast(op === 'status' ? '업무를 찾지 못했어요' : '내용을 한 줄 적어 주세요'); return false; }
+  tw.out.push({ it, t: (c && c.title) || it.title || '' }); twSave(); renderTeamViews(); return true;
+}
+async function outNew() {
+  const k = await modal('팀 업무로 올리기', `<p class="hint" style="margin-top:0">쟈비스에서 "반영할까요?"로 확인한 뒤 새 업무로 들어가요.</p><label class="f">제목</label><input class="inp" id="onT" maxlength="100"><label class="f">마감(선택)</label><input class="inp" type="date" id="onD"><label class="f">메모(선택)</label><textarea class="inp" id="onN" maxlength="300" rows="2"></textarea>`, [['ok', '보낼 목록에 담기', 'btn']]);
+  if (k !== 'ok') return;
+  if (outAdd('new', { title: ($('#onT') || {}).value, due: ($('#onD') || {}).value }, ($('#onN') || {}).value)) toast('담았어요');
+}
+async function outSend() {
+  if (!tw.out.length) return;
+  const items = tw.out.map(x => x.it), d = new Date(), name = Core.linkOutName(d), payload = Core.linkOutPayload(items, d), text = JSON.stringify(payload, null, 1);
+  let where = '';
+  if (dirH && dirOK) { try { await dirWrite(name, text); where = `"${dirH.name}" 폴더`; } catch (e) { toast('저장 폴더에 쓰지 못했어요. 파일로 내려받을게요'); } }
+  if (!where) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name; a.click(); where = '내려받기 폴더(쟈비스와 같은 개인비서 폴더로 옮겨 주세요)'; }
+  const ops = {}; tw.out.forEach(x => { if (x.it.id) ops[x.it.id] = x.it.op; });
+  tw.sent.push({ ts: d.getTime(), at: Core.linkStamp(d), n: items.length, name, ids: Object.keys(ops), ops }); tw.sent = tw.sent.slice(-30);
+  tw.out = []; twSave(); renderTeamViews();
+  toast(`쟈비스로 보낼 파일을 ${where}에 만들었어요. 쟈비스에서 "반영할까요?"를 확인해 주세요`);
+}
+function outHTML() {
+  const rows = tw.out.map((x, i) => `<div class="trow"><b>${esc(OPL[x.it.op])}${x.it.op === 'new' ? '' : ' · ' + esc(x.t)}</b><span class="hint">${esc(x.it.op === 'new' ? x.it.title : (x.it.note || ''))}${x.it.due ? ' · ~' + esc(x.it.due.slice(5).replace('-', '/')) : ''} <button class="x" data-ox="${i}" aria-label="목록에서 빼기">✕</button></span></div>`).join('');
+  const last = tw.sent[tw.sent.length - 1];
+  return `<div class="tt">쟈비스에 알리기 <span class="hint">${tw.out.length ? `보낼 것 ${tw.out.length}건` : '보낼 것 없음'}</span></div>
+    ${rows ? `<div class="group">${rows}</div>` : ''}
+    <div class="tft"><button class="btn sm" data-ol="send" ${tw.out.length ? '' : 'disabled'}>쟈비스로 보내기 (${tw.out.length}건)</button><button class="btn ghost sm" data-ol="new">+ 팀 업무로 올리기</button></div>
+    <div class="hint" style="margin:6px 4px">보내기를 눌러야만 파일이 만들어져요. 쟈비스에서 "반영할까요?"로 확인한 것만 반영돼요.${last ? ` 마지막 보냄 ${esc(last.at.slice(5, 16))} (${last.n}건)` : ''}</div>`;
+}
+function linkCardHTML() {
+  const n = jv ? jv.cards.length : 0, act = jv ? jv.cards.filter(c => c.stage !== 'done').length : 0, at = jv && jv.at ? jv.at.slice(5, 16) : '';
+  const msg = !dirH ? '저장 폴더를 먼저 연결해 주세요. 그 폴더의 <b>쟈비스에서_온것.json</b>을 읽어요.'
+    : !dirOK ? '저장 폴더 연결이 끊겨 있어요. 위에서 "다시 연결"을 눌러 주세요.'
+    : linkInfo === 'none' && !jv ? '<b>쟈비스에서_온것.json</b>이 아직 없어요. 쟈비스 설정 › 개인비서 연결에서 내 이름을 적고 켜 주세요.'
+    : linkInfo === 'bad' ? '연결 파일을 읽지 못했어요(형식이 다르거나 쓰는 중). 잠시 뒤 다시 확인해요.'
+    : jv ? `쟈비스에서 받은 업무 ${n}건(진행 ${act}건) · 쟈비스 기준 ${esc(at)} · 15초마다 확인` : '확인하는 중이에요.';
+  const rule = (f, r, i) => `<div class="trow"><b>제목에 '${esc(r.w)}' → ${f === 'kind' ? '종류' : '영역'} ${esc(r.v)}</b><span class="hint"><button class="x" data-rd="${f}:${i}" aria-label="규칙 지우기">✕</button></span></div>`;
+  const rules = [...tw.rules.kind.map((r, i) => rule('kind', r, i)), ...tw.rules.area.map((r, i) => rule('area', r, i))].join('');
+  const gone = jv ? Object.keys(jv.gone || {}) : [];
+  return `<div class="tm">
+    <div class="hint" style="margin:0 0 8px">${msg}</div>
+    <div class="tft" style="margin:0 0 10px"><button class="btn blue sm" data-lk="read">지금 읽기</button></div>
+    <div class="tt">종류별 기본 예상 시간 <span class="hint">분 · 업무마다 따로 고칠 수 있어요</span></div>
+    <div class="estg">${Core.LINK_KINDS.map(k => `<label>${esc(k)}<input class="inp" type="number" min="5" step="5" value="${Number(tw.rules.est[k]) || Core.LINK_EST[k]}" data-re="${esc(k)}" aria-label="${esc(k)} 분"></label>`).join('')}</div>
+    <div class="tt">영역 <span class="hint">${areasList().map(esc).join(' · ')}</span></div>
+    <div class="tft" style="margin:0 0 6px"><input class="inp" id="lkArea" maxlength="12" placeholder="영역 추가(예: 노무)" style="max-width:170px"><button class="btn ghost sm" data-lk="area">추가</button>${(tw.rules.areas || []).length ? '<button class="btn ghost sm" data-lk="areaDel">직접 만든 영역 지우기</button>' : ''}</div>
+    <div class="tt">기억한 분류 규칙 <span class="hint">업무에서 종류·영역을 고치면 쌓여요</span></div>
+    ${rules ? `<div class="group">${rules}</div>` : '<div class="hint" style="margin:2px 4px">아직 없어요. 받은 업무의 분류를 고치면 여기에 생겨요.</div>'}
+    ${gone.length ? `<div class="tt">쟈비스에서 빠진 업무 <span class="hint">하위 할 일은 남아 있어요</span></div><div class="group">${gone.slice(0, 8).map(id => `<div class="trow"><b>${esc(jv.gone[id].t || id)}</b><span class="hint">쟈비스에서 빠짐 · ${esc(String(jv.gone[id].at || '').slice(5, 16))} ${(tw.meta[id] || {}).subs ? '<button class="x" data-gx="' + esc(id) + '" aria-label="내 기록도 지우기">내 기록 지우기</button>' : ''}</span></div>`).join('')}</div>` : ''}
+  </div>`;
+}
+function bindLink(el) {
+  el.querySelectorAll('[data-ol]').forEach(b => b.onclick = () => { if (b.dataset.ol === 'send') outSend(); else outNew(); });
+  el.querySelectorAll('[data-ox]').forEach(b => b.onclick = e => { e.stopPropagation(); tw.out.splice(+b.dataset.ox, 1); twSave(); renderTeamViews(); });
+  el.querySelectorAll('[data-lk]').forEach(b => b.onclick = async () => {
+    const k = b.dataset.lk;
+    if (k === 'read') { await linkPoll(true); renderSet(); }
+    else if (k === 'area') { const v = (($('#lkArea') || {}).value || '').trim().slice(0, 12); if (!v || areasList().includes(v)) return toast(v ? '이미 있는 영역이에요' : '영역 이름을 적어 주세요'); tw.rules.areas.push(v); twSave(); renderSet(); }
+    else if (k === 'areaDel') { tw.rules.areas = []; twSave(); renderSet(); }
+  });
+  el.querySelectorAll('[data-re]').forEach(i => i.onchange = () => { const v = Math.round(Number(i.value) || 0); if (v >= 5 && v <= 600) tw.rules.est[i.dataset.re] = v; twSave(); });
+  el.querySelectorAll('[data-rd]').forEach(b => b.onclick = () => { const [f, i] = b.dataset.rd.split(':'); tw.rules[f].splice(+i, 1); twSave(); renderSet(); renderTeamViews(); });
+  el.querySelectorAll('[data-gx]').forEach(b => b.onclick = () => { delete tw.meta[b.dataset.gx]; delete tw.est[b.dataset.gx]; if (jv && jv.gone) { delete jv.gone[b.dataset.gx]; try { localStorage.setItem(LINKK, JSON.stringify(jv)); } catch (e) {} } twSave(); renderSet(); });
+}
+
 function teamStageTrack() {
   if (!team) return; const t = T(), seen = {};
   team.cards.forEach(c => { if (c.stage === 'done') return; seen[c.id] = 1; const k = stageKey(c), o = tw.stage[c.id]; if (!o || o.s !== k) tw.stage[c.id] = { s: k, since: t }; });
@@ -2497,7 +2792,8 @@ function teamToday() {
   if (!team) return [];
   const d = today(), p = twPlan(), soon = Core.ymd(Core.addDays(d, 2));
   const auto = c => isWorkday(d) && !c.dr && c.stage !== 'approval' && c.due && c.due <= soon;
-  return team.cards.filter(c => c.stage !== 'done' && isMine(c) && (p.add.includes(c.id) || p.done.includes(c.id) || (auto(c) && !p.skip.includes(c.id))))
+  const on = c => { const o = wmGet(c.id).on; return !!o && o <= T() && !p.skip.includes(c.id); };
+  return team.cards.filter(c => c.stage !== 'done' && isMine(c) && (p.add.includes(c.id) || p.done.includes(c.id) || on(c) || (auto(c) && !p.skip.includes(c.id))))
     .sort((a, b) => (a.due || '9999') < (b.due || '9999') ? -1 : 1).slice(0, 5);
 }
 function todayItems() {
@@ -2507,7 +2803,7 @@ function todayItems() {
   const qs = [...Core.pickToday(data.quests, d).map(q => mk(q, false)),
     ...data.quests.filter(q => q.repeat && !q.check && q.status !== 'done' && q.log && q.log[Core.periodKey(q, d)] === t).map(q => mk(q, true))];
   const ts = teamToday().map(c => { const done = p.done.includes(c.id);
-    return { kind: 'team', key: 't:' + c.id, id: c.id, title: (c.hidden ? '🔒 ' : '') + c.title, est: Number(tw.est[c.id]) || 60, due: c.due, st: done ? '완료' : (c.due && c.due < t ? '위험' : c.due === t ? '늦어짐' : '순조'), area: '쟈비스', next: c.next, done }; });
+    return { kind: 'team', key: 't:' + c.id, id: c.id, title: (c.hidden ? '🔒 ' : '') + c.title, est: estOf(c), work: workOf(c).kind, subs: subsOf(c.id), due: c.due, st: done ? '완료' : (c.due && c.due < t ? '위험' : c.due === t ? '늦어짐' : '순조'), area: '쟈비스', next: c.next, done }; });
   const R = { '위험': 0, '늦어짐': 1, '순조': 2, '완료': 3 };
   return [...ts, ...qs].sort((a, b) => (a.done - b.done) || (!!a.off - !!b.off) || (a.off && b.off ? offSlot(a.when) - offSlot(b.when) : 0) || (R[a.st] - R[b.st]) || ((a.due || '9999') < (b.due || '9999') ? -1 : (a.due || '9999') > (b.due || '9999') ? 1 : 0));
 }
@@ -2529,7 +2825,7 @@ function planHTML(items) {
     const open = x.kind === 'quest' ? OPEN(x.key) : `data-next="${esc(x.id)}" tabindex="0" role="button"`;
     const rq = x.kind === 'quest' && x.rep ? data.quests.find(y => y.id === x.key) : null;
     return `<div class="tl ${x.done ? 'done' : ''}"><div class="tm">${time}<small>${sub}</small></div>
-      <div class="blk s-${x.st} ${x.home ? 'home' : ''}" ${open}><b>${esc(x.title)}</b>${rq ? stripMini(rq) : ''}<div class="meta">${x.kind === 'team' ? '<span class="jv">쟈비스</span>' : `<span>${x.area}</span>`}${x.when ? `<span>🕒 ${esc(x.when)}</span>` : ''}${x.rep ? `<span>🔁 ${esc(x.rep)}</span>` : x.due ? `<span>~${esc(x.due.slice(5).replace('-', '/'))}</span>` : ''}<span class="est" data-est="${esc(x.key)}" title="예상 시간 바꾸기">${x.est}분</span>${x.done || x.rep ? '' : `<span class="badge s-${x.st}">${x.st}</span>`}</div></div>
+      <div class="blk s-${x.st} ${x.home ? 'home' : ''}" ${open}><b>${esc(x.title)}</b>${rq ? stripMini(rq) : ''}<div class="meta">${x.kind === 'team' ? '<span class="jv">쟈비스</span>' + (x.work ? `<span>${esc(x.work)}</span>` : '') + (x.subs ? `<span>하위 ${esc(x.subs)}</span>` : '') : `<span>${x.area}</span>`}${x.when ? `<span>🕒 ${esc(x.when)}</span>` : ''}${x.rep ? `<span>🔁 ${esc(x.rep)}</span>` : x.due ? `<span>~${esc(x.due.slice(5).replace('-', '/'))}</span>` : ''}<span class="est" data-est="${esc(x.key)}" title="예상 시간 바꾸기">${x.est}분</span>${x.done || x.rep ? '' : `<span class="badge s-${x.st}">${x.st}</span>`}</div></div>
       ${x.done ? '' : `<button class="foc" data-focus="${esc(x.key)}" aria-label="집중 시작" title="집중 시작">▶</button>`}
       <button class="chk ${x.done ? 'on' : ''}" ${x.kind === 'quest' ? `data-pdone="${esc(x.key)}"` : `data-tdone="${esc(x.id)}"`} aria-label="${x.kind === 'team' ? '오늘 몫 끝냄' : '클리어'}">${x.done ? ICO.check : ''}</button></div>`; }).join('');
   return bar + rows;
@@ -2548,7 +2844,7 @@ function teamDone(id) {
   const p = twPlan(), i = p.done.indexOf(id);
   if (i >= 0) { p.done.splice(i, 1); stUndone('t:' + id, true); twSave(); return renderWork(); }
   p.done.push(id);
-  { const c = team && team.cards.find(x => x.id === id); if (c) stDone('t:' + id, (c.hidden ? '🔒 ' : '') + c.title, Number(tw.est[id]) || 60, true); }
+  { const c = team && team.cards.find(x => x.id === id); if (c) stDone('t:' + id, (c.hidden ? '🔒 ' : '') + c.title, estOf(c), true); }
   if (!tw.paid.includes(id)) { tw.paid.push(id); const w = data.wallet, mk = T().slice(0, 7); w.userCoins += 10; w.monthEarned[mk] = (w.monthEarned[mk] || 0) + 10; save(); toast('+10 코인 · 쟈비스에도 진행 상황을 적어 주세요'); }
   else toast('오늘 몫 끝! 쟈비스에도 진행 상황을 적어 주세요');
   twSave(); renderChar('praise'); bounce(); renderWork();
@@ -2586,15 +2882,18 @@ function draftFor(c) {   // AI 없이 정해진 문구 틀로 만듦 (쟈비스 
 async function nextStep(id) {
   const c = team && team.cards.find(x => x.id === id); if (!c) return;
   const p = twPlan(), inToday = teamToday().some(x => x.id === id), dr = draftFor(c);
-  const k = await modal('다음 한 걸음', `<p style="margin:0 0 6px;font-weight:700">${c.hidden ? '🔒 ' : ''}${esc(c.title)}</p>
-    <p class="hint" style="margin:0 0 8px">${esc(c.owner || '')} · ${c.dr ? '완료 승인 대기' : esc(TSTAGE[c.stage] || c.stage)}${c.due ? ' · 마감 ' + esc(c.due) : ''}${c.next && !c.hidden ? '<br>다음 할 일: ' + esc(c.next) : ''}</p>
+  const pr = modal('다음 한 걸음', `<p style="margin:0 0 6px;font-weight:700">${c.hidden ? '🔒 ' : ''}${esc(c.title)}</p>
+    <p class="hint" style="margin:0 0 8px">${esc(c.owner || '')} · ${c.dr ? '완료 승인 대기' : esc(TSTAGE[c.stage] || c.stageName || c.stage)}${c.due ? ' · 마감 ' + esc(c.due) : ''}${c.pj && c.pj.t ? ' · 상위 ' + esc(c.pj.t) : ''}${c.next && !c.hidden ? '<br>다음 할 일: ' + esc(c.next) : ''}</p>
     <p class="hint" style="margin:0 0 6px;color:var(--accent);font-weight:600">${esc(dr.why)}</p>
     <label class="f">보낼 문구 (고쳐서 복사하세요)</label><textarea class="inp" id="drt">${esc(dr.text)}</textarea>
-    <p class="hint">AI 없이 만든 문구예요. 쟈비스 현황은 AI로 보내지 않아요.</p>`,
+    <p class="hint">문구는 AI 없이 만든 거예요. 쟈비스 현황은 아래 "AI로 나누기"를 누를 때만 AI로 가요.</p>` + workSheetHTML(c),
     [['copy', '문구 복사', 'btn'], [inToday ? 'out' : 'in', inToday ? '오늘 계획에서 빼기' : '오늘 계획에 넣기', 'btn ghost']]);
+  bindWork(c);
+  const k = await pr;
   if (k === 'copy') { toast(await copyText(($('#drt') || {}).value || dr.text) ? '복사했어요. Teams나 메일에 붙여넣으세요' : '복사하지 못했어요'); }
-  else if (k === 'in') { p.skip = p.skip.filter(i => i !== id); if (!p.add.includes(id)) p.add.push(id); twSave(); toast('오늘 계획에 넣었어요'); renderWork(); }
-  else if (k === 'out') { p.add = p.add.filter(i => i !== id); if (!p.skip.includes(id)) p.skip.push(id); twSave(); toast('오늘 계획에서 뺐어요'); renderWork(); }
+  else if (k === 'in') { p.skip = p.skip.filter(i => i !== id); if (!p.add.includes(id)) p.add.push(id); twSave(); toast('오늘 계획에 넣었어요'); }
+  else if (k === 'out') { p.add = p.add.filter(i => i !== id); if (!p.skip.includes(id)) p.skip.push(id); twSave(); toast('오늘 계획에서 뺐어요'); }
+  renderWork(); renderSet();   // 분류·하위 할 일·배치가 바뀌었을 수 있어요
 }
 /* 집중 모드: 25분 타이머 (끝 시각 기준이라 창을 내려도 정확함) */
 let fo = null; const baseTitle = document.title;
@@ -2766,6 +3065,7 @@ function renderSet() {
     <label class="f">쟈비스에 적힌 내 이름</label><input class="inp" id="s-teamme" value="${esc(teamMe())}">
     <div class="hint">내 업무를 골라낼 때 써요. 현황은 이 기기에만 저장되고, 동기화나 AI로 보내지 않아요.</div>
     <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap"><button class="btn blue sm" data-team="pick">${team ? '다른 파일 고르기' : '파일 고르기'}</button>${team ? '<button class="btn ghost sm" data-team="refresh">새로고침</button><button class="btn ghost sm" data-team="clear">지우기</button>' : ''}</div></div>
+  <div class="sec">쟈비스 연결 <span class="hint">보내기로 한 내 업무 · 분류 · 알리기</span></div><div class="card">${linkCardHTML()}</div>
   <div class="sec">저장 폴더 <span class="hint">실시간 백업 · 쟈비스와 같은 방식</span></div><div class="card">
     <div class="hint" style="margin-top:0">구글 드라이브의 쟈비스 업무 폴더 <b>옆</b>에 <b>개인비서</b> 폴더를 만들고 연결해 주세요. 바뀔 때마다 최신본과 폰용 파일을 저장하고, 백업 폴더에 날짜별 백업(30일 + 매월 마지막 본)과 2시간 단위 백업(3일)을 남겨요. API 키는 들어가지 않아요.</div>
     <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">${!dirH ? '<button class="btn blue sm" id="dirPick">폴더 연결</button>' : `${dirOK ? '' : '<button class="btn blue sm" id="dirRe">다시 연결</button>'}<button class="btn ghost sm" id="dirNow">지금 백업</button><button class="btn ghost sm" id="dirPick">폴더 바꾸기</button>`}</div>
@@ -2944,9 +3244,9 @@ function boot() {
   $('#quick').innerHTML = ['오늘 뭐 하지?', '플랜 짜 줘', '주간 체크인', 'KPI 쪼개 줘', '휴가 언제가 좋아?', '쉬어도 될까?'].map(q => `<button data-q="${q}">${q}</button>`).join('');
   $('#quick').querySelectorAll('button').forEach(b => b.onclick = () => quick(b.dataset.q));
   document.addEventListener('keydown', e => { const t = e.target; if ((e.key === 'Enter' || e.key === ' ') && t.getAttribute && t.getAttribute('role') === 'button' && t.dataset.open) { e.preventDefault(); t.click(); } });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && ghOn()) syncNow(); if (!document.hidden && team) teamRefresh(false); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && ghOn()) syncNow(); if (!document.hidden && team) teamRefresh(false); if (!document.hidden) linkPoll(); });
   $('#teamFile').onchange = async e => { const f = e.target.files[0]; if (f) teamIngest(await f.text()); e.target.value = ''; };
-  teamRefresh(false); setInterval(teamPoll, 15000);
+  teamRefresh(false); setInterval(teamPoll, 15000); setInterval(() => { if (!document.hidden) linkPoll(); }, 15000);
   setInterval(() => { if (!document.hidden && ghOn()) syncNow(); }, 60 * 1000);   // 화면을 보고 있는 동안 1분마다 다른 기기 변경 확인
   const txt = $('#txt');
   txt.addEventListener('focus', () => document.body.classList.add('typing'));
