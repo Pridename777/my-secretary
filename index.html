@@ -409,6 +409,8 @@ main{padding-bottom:170px}
 .wsub .inp{width:64px;flex:none;padding:6px 8px}.wsp{display:flex;gap:8px;align-items:center;padding:4px 0;font-size:14.5px}.wsp small{color:var(--faint)}
 .x{background:transparent;border:0;color:var(--faint);font-size:13px;padding:6px 8px;cursor:pointer}
 .estg{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.estg label{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--sub)}.estg .inp{padding:8px}
+.warnbox{border:2px solid var(--warn);background:color-mix(in srgb,var(--warn) 12%,transparent);border-radius:12px;padding:10px 12px;margin:0 0 10px;font-size:14.5px;line-height:1.5}
+.warnbox.bad{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 12%,transparent)}.warnbox div{margin-top:8px}
 /* v2.11.3: 아이폰 키보드가 올라오면 보이는 영역에 맞춰 화면·입력창을 올림 */
 @media (max-width:1099px){
   body.kbd nav{display:none}
@@ -532,7 +534,7 @@ main{padding-bottom:170px}
   </div></nav>
 </div>
 <div id="scrim"></div>
-<div id="dirBar" class="dirbar" hidden>저장 폴더 연결이 끊겼어요. 백업이 멈춰 있어요. <button class="btn sm" id="dirBarBtn">다시 연결</button></div>
+<div id="dirBar" class="dirbar" hidden><b>저장 폴더 연결이 끊겼습니다.</b> 폴더를 다시 연결해 주세요. <button class="btn sm" id="dirBarBtn">다시 연결</button></div>
 <div id="modal"><div class="box" id="mbox"></div></div>
 
 <script>/* 쟈비스 Core — 순수 로직 (브라우저/Node 공용) */
@@ -1030,6 +1032,15 @@ main{padding-bottom:170px}
     const seen = new Set(), evs = ev.filter(e => { const k = e.d + '|' + e.t; if (seen.has(k)) return false; seen.add(k); return true; });
     return { at: lkS(o.at, 20), me: lkS(o.me, 20), cards, gone, ev: evs };
   }
+  // 구글 드라이브가 예전 파일을 다시 내려받은 경우: 마지막으로 반영한 at보다 이르면 받지 않음
+  const linkIsOlder = (prev, o) => !!(prev && prev.at && o && o.at && lkS(o.at, 20) < prev.at);
+  // 예전 기본 모델 → 새 모델. 처음 한 번만(mv 표시) 바꾸고, 그 뒤 직접 고른 값은 그대로 둠
+  const MODEL_UP = { 'claude-sonnet-5-5': 'claude-sonnet-5-6', 'claude-opus-5-5': 'claude-opus-5-6', 'gpt-6.2-astra': 'gpt-6.3-astra' };
+  function migrateModels(cfg) {
+    if (!cfg || cfg.mv >= 2) return false;
+    ['model', 'model2'].forEach(k => { if (MODEL_UP[cfg[k]]) cfg[k] = MODEL_UP[cfg[k]]; });
+    cfg.mv = 2; return true;
+  }
   const linkIsKpi = c => /kpi/i.test([c.cat, c.catCode, c.pj && c.pj.t].filter(Boolean).join(' '));
   // 종류·영역·예상 시간: 직접 고친 값 > 내가 기억시킨 규칙 > 자동(낱말 보기)
   function linkClassify(c, meta, rules) {
@@ -1053,7 +1064,7 @@ main{padding-bottom:170px}
   const linkWord = title => { const w = String(title || '').replace(/[()\[\]{}"'“”‘’·,.!?]/g, ' ').split(/\s+/).filter(x => x.length >= 2); return w.length ? w[w.length - 1].slice(0, 12) : ''; };
   const OUT_NOTE = 300, OUT_MAX = 30;
   const linkStamp = d => { d = d || new Date(); const z = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}`; };
-  const linkOutName = d => { d = d || new Date(); const z = n => String(n).padStart(2, '0'); return `개인비서에서_보낸것_${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.json`; };
+  const linkOutName = (d, n) => { d = d || new Date(); const z = n => String(n).padStart(2, '0'); return `개인비서에서_보낸것_${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}${n > 1 ? '_' + n : ''}.json`; };
   function linkOutItem(op, f) {
     f = f || {}; const note = lkS(f.note, OUT_NOTE).trim(), it = { op, uid: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8) };
     if (op === 'new') { const t = lkS(f.title, 100).trim(); if (!t) return null; it.title = t; it.due = lkD(f.due); it.note = note; return it; }
@@ -1066,14 +1077,14 @@ main{padding-bottom:170px}
     return { app: '개인비서', to: 'SLB AI 인사팀', kind: 'pa-to-jarvis', ver: 1, at: linkStamp(d), items: (items || []).slice(0, OUT_MAX).map(x => Object.assign({}, x, { note: x.note == null ? undefined : lkS(x.note, OUT_NOTE) })) };
   }
 
-  const api = { pd, ymd, dayDiff, addDays, uid, TYPE_LABEL, questStatus, pickToday, coinsFor, salary, levelFrom, toneFor,
+  const api = { linkIsOlder, migrateModels, pd, ymd, dayDiff, addDays, uid, TYPE_LABEL, questStatus, pickToday, coinsFor, salary, levelFrom, toneFor,
     overCapacity, restSignal, moodFor, welcomeBack, verifyFeedback, parseAI, b64encode, b64decode, classifyFeedback, defaultData, summarizeForAI, planTimeline, workPlan, tomorrow, periodKey, repeatDue, repeatDone, repeatText, periodName, guessRepeat, isoWeek, settleTarget, kpiMissing, trackChanges, mergeData, periodStrip, parseFrom, fromOf, streakInfo, habitMonth, monthHeat, weekReport, weekStartOf, parseQuick, matrixOf, LINK_KINDS, LINK_AREAS, LINK_EST, linkValid, linkCards, linkApply, linkIsKpi, linkClassify, linkDefaultSubs, linkWord, linkStamp, linkOutName, linkOutItem, linkOutPayload, OUT_MAX, OUT_NOTE };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Core = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 </script>
 <script>
 'use strict';
-const APP_VERSION = '2.12.0';
+const APP_VERSION = '2.13.0';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const today = () => new Date();
@@ -1089,6 +1100,7 @@ const CHARIMG = {"base": "data:image/webp;base64,UklGRlKgAABXRUJQVlA4WAoAAAAQAAA
 let data = load(LS.data) || Core.defaultData();
 let cfg = Object.assign({ key: '', model: 'gpt-6.2-sol', model2: '', prov: 'gpt', prov2: 'gpt', cmode: 'sub', akey: '', bkey: '', bport: '8771', ghOwner: '', ghRepo: '', ghToken: '', ghPath: 'data.json' }, load(LS.cfg) || {});
 if (cfg.model === 'gpt-4o-mini' && (cfg.prov || 'gpt') === 'gpt') { cfg.model = 'gpt-6.2-sol'; store(LS.cfg, cfg); }   // 쟈비스와 같은 모델 이름으로
+if (Core.migrateModels(cfg)) store(LS.cfg, cfg);
 let sync = load(LS.sync) || { sha: null, dirty: false, last: null }; sync.busy = false;
 let busy = false;
 let phoneHandle = null, phoneTimer = null, phoneAt = 0;   // 폰 확인용 파일(노트북 → 폰, 단방향)
@@ -1493,9 +1505,11 @@ function claudeTurns(turns) {   // Claude는 user로 시작하고 user/assistant
 async function callClaudeAPI(model, system, turns) {
   let r;
   try { r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-api-key': cfg.akey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-    body: JSON.stringify({ model, max_tokens: 2048, system, messages: claudeTurns(turns) }) }); } catch (e) { throw new Error('Claude API에 연결하지 못했어요: ' + e.message); }
+    body: JSON.stringify({ model, max_tokens: 16000, system, messages: claudeTurns(turns) }) }); } catch (e) { throw new Error('Claude API에 연결하지 못했어요: ' + e.message); }
   if (!r.ok) { const t = await r.text(); throw new Error('Claude 응답 오류 ' + r.status + ': ' + t.slice(0, 160)); }
-  const j = await r.json(); return (j.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
+  const j = await r.json(), text = (j.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
+  if (!text) throw new Error('Claude가 답을 만들지 못했어요(' + (j.stop_reason || '빈 응답') + '). 다시 시도해 주세요.');
+  return text;
 }
 async function callBridge(model, system, turns) {   // 내 PC에서 켜 둔 slb_claude_bridge.py → Claude Code(구독)
   const user = claudeTurns(turns).map(m => (m.role === 'user' ? '[사용자] ' : '[비서] ') + m.content).join('\n\n') + '\n\n위 대화에 이어 비서로서 지침의 JSON 형식으로만 답하세요.';
@@ -1503,7 +1517,11 @@ async function callBridge(model, system, turns) {   // 내 PC에서 켜 둔 slb_
   try { r = await fetch(bridgeUrl('/run'), { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-bridge-key': cfg.bkey }, body: JSON.stringify({ model, system, user }) }); }
   catch (e) { throw new Error('Claude 도우미에 연결하지 못했어요. slb_claude_bridge.py(또는 도우미 실행 파일)가 켜져 있는지, 이 화면을 파일(file://)로 열었는지 확인해 주세요.'); }
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error('Claude 도우미 오류 ' + r.status + ': ' + String(j.error || '').slice(0, 200));
+  if (!r.ok) {
+    const msg = String(j.error || '').slice(0, 200);
+    const unknown = /model/i.test(msg) && /not.?found|not exist|may not|invalid|unknown|issue with the selected|404|not supported/i.test(msg);
+    throw new Error('Claude 도우미 오류 ' + r.status + ': ' + msg + (unknown ? ' → PC의 Claude Code가 이 모델을 모를 수 있어요. 명령창에서 "claude update를 실행해 주세요".' : ''));
+  }
   return j.text || '';
 }
 async function aiPing(prov, model) {   // 짧은 요청 한 번으로 키와 모델 이름을 함께 확인 (요금은 아주 적게 듦)
@@ -1528,7 +1546,7 @@ function prettyModel(m) {
 }
 function aiInfo(advanced) {
   const up = !!(advanced && cfg.model2), prov = (up ? cfg.prov2 : cfg.prov) || 'gpt';
-  const model = (up ? cfg.model2 : cfg.model) || (prov === 'gpt' ? 'gpt-6.2-sol' : 'claude-sonnet-5-5');
+  const model = (up ? cfg.model2 : cfg.model) || (prov === 'gpt' ? 'gpt-6.2-sol' : 'claude-sonnet-5-6');
   let label = prettyModel(model); if (prov === 'claude' && !/^claude/i.test(label)) label = 'Claude ' + label;
   if (prov === 'gpt' && !/^gpt/i.test(label)) label = 'GPT ' + label;
   if (prov === 'claude') label += cfg.cmode === 'api' ? ' (API)' : ' (구독)';
@@ -1537,7 +1555,7 @@ function aiInfo(advanced) {
 async function callAI(userText, advanced) {
   const up = !!(advanced && cfg.model2), prov = (up ? cfg.prov2 : cfg.prov) || 'gpt';
   if (!aiReady(prov)) throw new Error('NOKEY');
-  const dflt = prov === 'gpt' ? 'gpt-6.2-sol' : 'claude-sonnet-5-5';
+  const dflt = prov === 'gpt' ? 'gpt-6.2-sol' : 'claude-sonnet-5-6';
   const model = (up ? cfg.model2 : cfg.model) || dflt;
   const hist = data.chat.filter(m => m.role === 'user' || m.role === 'ai').slice(-16).map(m => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.text }));
   const turns = userText ? [...hist, { role: 'user', content: userText }] : hist;
@@ -1897,24 +1915,51 @@ function teamBuild() {
   (jv.ev || []).forEach(e => { if (!ev.some(x => x.d === e.d && x.t === e.t)) ev.push(e); });
   team = Object.assign({}, base, { at: base.at || jv.at, cards: [...jv.cards, ...base.cards.filter(c => !ids.has(c.id))], ev, link: true });
 }
-async function linkPoll(user) {
-  if (!dirH || !dirOK || linkBusy) { if (user) toast(dirH ? '저장 폴더 연결이 끊겨 있어요. "다시 연결"을 눌러 주세요' : '저장 폴더를 먼저 연결해 주세요'); return false; }
+let linkOld = '';   // 받지 않은 예전 파일의 at
+function linkSet(v) { if (linkInfo === v) return; linkInfo = v; renderDirState(); renderTeamViews(); }
+async function linkPoll(user, force) {
+  if (!dirH) { if (user) toast('저장 폴더를 먼저 연결해 주세요'); return false; }
+  if (!dirOK) { linkSet('cut'); if (user) toast('저장 폴더 연결이 끊겼습니다. 폴더를 다시 연결해 주세요.'); return false; }
+  if (linkBusy) return false;
   linkBusy = true;
   try {
-    let fh; try { fh = await dirH.getFileHandle(LINKF); } catch (e) { linkInfo = 'none'; if (user) toast('쟈비스에서_온것.json이 아직 없어요'); return false; }
+    let fh;
+    try { fh = await dirH.getFileHandle(LINKF); }
+    catch (e) {
+      let cut = e.name !== 'NotFoundError';
+      if (!cut) try { await dirH.keys().next(); } catch (e2) { cut = true; }   // 폴더 자체가 없어진 경우(드라이브 연결 해제 등)
+      if (e.name === 'NotAllowedError') dirOK = false;
+      linkSet(cut ? 'cut' : 'none');
+      if (user) toast(cut ? '저장 폴더 연결이 끊겼습니다. 폴더를 다시 연결해 주세요.' : '쟈비스에서 아직 보낸 업무가 없습니다');
+      return false;
+    }
     const f = await fh.getFile();
-    if (!user && jv && f.lastModified === linkLast) { linkInfo = 'ok'; return true; }
-    if (f.size > 3e6) { linkInfo = 'bad'; return false; }
-    let o; try { o = JSON.parse(await f.text()); } catch (e) { linkInfo = 'bad'; return false; }   // 쟈비스가 쓰는 중이면 다음 확인 때 다시 읽음
-    if (!Core.linkValid(o)) { linkInfo = 'bad'; if (user) toast('쟈비스 연결 파일 형식이 아니에요'); return false; }
+    if (!user && !force && jv && f.lastModified === linkLast) { linkSet(linkOld ? 'old' : 'ok'); return true; }
+    if (f.size > 3e6) { linkSet('bad'); return false; }
+    let o; try { o = JSON.parse(await f.text()); } catch (e) { linkSet('bad'); return false; }   // 쟈비스가 쓰는 중이면 다음 확인 때 다시 읽음
+    if (!Core.linkValid(o)) { linkSet('bad'); if (user) toast('쟈비스 연결 파일 형식이 아니에요'); return false; }
+    if (!force && Core.linkIsOlder(jv, o)) { linkOld = String(o.at).slice(0, 19); linkLast = f.lastModified; linkSet('old'); if (user) toast('예전 쟈비스 파일이라 반영하지 않았어요'); return false; }
     const before = jv ? JSON.stringify(jv.cards) : '', first = !jv;
-    jv = Core.linkApply(jv, o, new Date().toISOString()); linkLast = f.lastModified; linkInfo = 'ok';
+    jv = Core.linkApply(jv, o, new Date().toISOString()); linkLast = f.lastModified; linkOld = ''; linkInfo = 'ok';
     try { localStorage.setItem(LINKK, JSON.stringify(jv)); } catch (e) {}
-    teamBuild(); teamStageTrack(); renderTeamViews();
+    teamBuild(); teamStageTrack(); renderDirState(); renderTeamViews();
     if (user) toast(`쟈비스에서 받은 업무 ${jv.cards.length}건을 읽었어요`);
     else if (!first && before !== JSON.stringify(jv.cards)) toast('쟈비스에서 내 업무가 업데이트됐어요');
     return true;
-  } catch (e) { linkInfo = 'err'; return false; } finally { linkBusy = false; }
+  } catch (e) {
+    console.warn('linkPoll', e);
+    if (e.name === 'NotAllowedError') { dirOK = false; linkSet('cut'); } else linkSet('err');
+    return false;
+  } finally { linkBusy = false; }
+}
+// 끊김 · 파일 없음 · 예전 파일: 업무 화면과 설정에 눈에 띄게
+function linkNotice() {
+  if (!dirH) return '';
+  const kept = jv ? `<br><small>마지막으로 받은 업무 ${jv.cards.length}건은 그대로 보여요.</small>` : '';
+  if (!dirOK || linkInfo === 'cut') return `<div class="warnbox bad" role="alert"><b>저장 폴더 연결이 끊겼습니다. 폴더를 다시 연결해 주세요.</b>${kept}<div><button class="btn sm" data-lk="reconnect">다시 연결</button></div></div>`;
+  if (linkInfo === 'none') return `<div class="warnbox" role="alert"><b>쟈비스에서 아직 보낸 업무가 없습니다. 쟈비스 설정 › 개인비서 연결을 확인하세요.</b>${kept}</div>`;
+  if (linkInfo === 'old') return `<div class="warnbox" role="alert"><b>예전 쟈비스 파일이라 반영하지 않았어요.</b><br><small>파일 ${esc(linkOld.slice(5, 16))} · 마지막 반영 ${esc(((jv && jv.at) || '').slice(5, 16))}</small><div><button class="btn ghost sm" data-lk="force">그래도 이 파일로 바꾸기</button></div></div>`;
+  return '';
 }
 function teamIdb(mode, fn) {
   return new Promise((res, rej) => { const r = indexedDB.open('jarvis-h', 1); r.onupgradeneeded = () => r.result.createObjectStore('h'); r.onerror = () => rej(r.error);
@@ -2449,7 +2494,7 @@ function dirStateText() {
 }
 function renderDirState() {
   const el = $('#dirState'); if (el) el.innerHTML = dirStateText();
-  const bar = $('#dirBar'); if (bar) bar.hidden = !(dirH && !dirOK);
+  const bar = $('#dirBar'); if (bar) bar.hidden = !(dirH && (!dirOK || linkInfo === 'cut'));
   renderPhoneState();
 }
 async function dirInit() {
@@ -2568,7 +2613,7 @@ async function teamPoll() {   // 쟈비스가 파일을 새로 쓰면 15초 안�
 }
 function renderTeamViews() { renderBoard(); renderQuests(); renderSet(); }
 function teamHTML() {
-  if (!team) return `<div class="card tm"><div style="font-weight:700">인사팀 현황 불러오기</div><div class="hint" style="margin-top:4px">쟈비스가 만든 <b>모바일_현황.json</b>을 고르면 인사팀 업무와 일정을 여기서 볼 수 있어요. 읽기만 하고, 이 앱의 내용은 쟈비스로 나가지 않아요.</div><button class="btn sm" data-team="pick" style="margin-top:10px">파일 고르기</button></div>`;
+  if (!team) return `<div class="card tm">${linkNotice()}<div style="font-weight:700">인사팀 현황 불러오기</div><div class="hint" style="margin-top:4px">쟈비스가 만든 <b>모바일_현황.json</b>을 고르면 인사팀 업무와 일정을 여기서 볼 수 있어요. 읽기만 하고, 이 앱의 내용은 쟈비스로 나가지 않아요.</div><button class="btn sm" data-team="pick" style="margin-top:10px">파일 고르기</button></div>`;
   const Cr = Core, now = today(), d = Cr.ymd(now), wk = Cr.ymd(Cr.addDays(now, 7)), soon = Cr.ymd(Cr.addDays(now, 3)), me = teamMe();
   const act = team.cards.filter(c => c.stage !== 'done');
   const mine = isMine;
@@ -2582,7 +2627,7 @@ function teamHTML() {
   const stat = (n, l, bad) => `<div><b class="${bad && n ? 'late' : ''}">${n}</b><span>${l}</span></div>`;
   const age = team.at ? Cr.dayDiff(Cr.pd(team.at.slice(0, 10)), now) : 0;
   const at = team.at ? `${+team.at.slice(5, 7)}월 ${+team.at.slice(8, 10)}일 ${team.at.slice(11, 16)}` : '';
-  return `<div class="tm"><div class="tst">${stat(act.length, '진행 중')}${stat(act.filter(c => c.dr || c.stage === 'approval').length, '승인 대기')}${stat(act.filter(late).length, '마감 지남', 1)}${stat(act.filter(c => c.due && c.due >= d && c.due <= wk).length, '7일 내 마감')}</div>
+  return `<div class="tm">${linkNotice()}<div class="tst">${stat(act.length, '진행 중')}${stat(act.filter(c => c.dr || c.stage === 'approval').length, '승인 대기')}${stat(act.filter(late).length, '마감 지남', 1)}${stat(act.filter(c => c.due && c.due >= d && c.due <= wk).length, '7일 내 마감')}</div>
     ${myList.length ? `<div class="tt">내 업무 ${myList.length}건</div><div class="group">${myList.slice(0, 8).map(c => row(c, 1)).join('')}</div>` : (me ? `<div class="hint" style="margin:6px 4px">"${esc(me)}" 이름으로 맡은 업무가 없어요. 설정에서 이름을 확인해 보세요.</div>` : '')}
     ${others.length ? `<div class="tt">팀 마감 지남·임박</div><div class="group">${others.slice(0, 6).map(c => row(c, 0)).join('')}</div>` : ''}
     ${evs.length ? `<div class="tt">다가오는 일정</div><div class="group">${evs.slice(0, 6).map(e => `<div class="trow"><b>${esc(e.t)}</b><span class="hint">${md(e.d)}${e.s ? ' · ' + esc(e.s) : ''}</span></div>`).join('')}</div>` : ''}
@@ -2628,7 +2673,7 @@ const OPL = { status: '끝났어요', blocked: '막혔어요', note: '메모', n
 /* AI에는 한 번 눌렀을 때만, 제목·마감·할 일만 보냄 (급여·평가 분류는 버튼 자체가 없음) */
 async function aiOnce(sys, user) {
   const prov = cfg.prov || 'gpt'; if (!aiReady(prov)) throw new Error('NOKEY');
-  const model = cfg.model || (prov === 'gpt' ? 'gpt-6.2-sol' : 'claude-sonnet-5-5');
+  const model = cfg.model || (prov === 'gpt' ? 'gpt-6.2-sol' : 'claude-sonnet-5-6');
   if (prov === 'gpt') return callGPT(model, [{ role: 'system', content: sys }, { role: 'user', content: user }]);
   const turns = [{ role: 'user', content: user }];
   return cfg.cmode === 'api' ? callClaudeAPI(model, sys, turns) : callBridge(model, sys, turns);
@@ -2716,16 +2761,22 @@ async function outNew() {
   if (k !== 'ok') return;
   if (outAdd('new', { title: ($('#onT') || {}).value, due: ($('#onD') || {}).value }, ($('#onN') || {}).value)) toast('담았어요');
 }
+let outBusy = false;
 async function outSend() {
-  if (!tw.out.length) return;
-  const items = tw.out.map(x => x.it), d = new Date(), name = Core.linkOutName(d), payload = Core.linkOutPayload(items, d), text = JSON.stringify(payload, null, 1);
+  if (!tw.out.length || outBusy) return;
+  outBusy = true;
+  try {
+  const items = tw.out.map(x => x.it), d = new Date(), payload = Core.linkOutPayload(items, d), text = JSON.stringify(payload, null, 1);
+  let name = Core.linkOutName(d);
+  if (dirH && dirOK) for (let n = 2; n <= 99 && await dirHas(name); n++) name = Core.linkOutName(d, n);   // 같은 초에 만든 파일은 덮어쓰지 않음
   let where = '';
   if (dirH && dirOK) { try { await dirWrite(name, text); where = `"${dirH.name}" 폴더`; } catch (e) { toast('저장 폴더에 쓰지 못했어요. 파일로 내려받을게요'); } }
   if (!where) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name; a.click(); where = '내려받기 폴더(쟈비스와 같은 개인비서 폴더로 옮겨 주세요)'; }
   const ops = {}; tw.out.forEach(x => { if (x.it.id) ops[x.it.id] = x.it.op; });
   tw.sent.push({ ts: d.getTime(), at: Core.linkStamp(d), n: items.length, name, ids: Object.keys(ops), ops }); tw.sent = tw.sent.slice(-30);
-  tw.out = []; twSave(); renderTeamViews();
+  const done = new Set(items.map(x => x.uid)); tw.out = tw.out.filter(x => !done.has(x.it.uid)); twSave(); renderTeamViews();
   toast(`쟈비스로 보낼 파일을 ${where}에 만들었어요. 쟈비스에서 "반영할까요?"를 확인해 주세요`);
+  } finally { outBusy = false; }
 }
 function outHTML() {
   const rows = tw.out.map((x, i) => `<div class="trow"><b>${esc(OPL[x.it.op])}${x.it.op === 'new' ? '' : ' · ' + esc(x.t)}</b><span class="hint">${esc(x.it.op === 'new' ? x.it.title : (x.it.note || ''))}${x.it.due ? ' · ~' + esc(x.it.due.slice(5).replace('-', '/')) : ''} <button class="x" data-ox="${i}" aria-label="목록에서 빼기">✕</button></span></div>`).join('');
@@ -2738,15 +2789,14 @@ function outHTML() {
 function linkCardHTML() {
   const n = jv ? jv.cards.length : 0, act = jv ? jv.cards.filter(c => c.stage !== 'done').length : 0, at = jv && jv.at ? jv.at.slice(5, 16) : '';
   const msg = !dirH ? '저장 폴더를 먼저 연결해 주세요. 그 폴더의 <b>쟈비스에서_온것.json</b>을 읽어요.'
-    : !dirOK ? '저장 폴더 연결이 끊겨 있어요. 위에서 "다시 연결"을 눌러 주세요.'
-    : linkInfo === 'none' && !jv ? '<b>쟈비스에서_온것.json</b>이 아직 없어요. 쟈비스 설정 › 개인비서 연결에서 내 이름을 적고 켜 주세요.'
+    : (!dirOK || ['cut', 'none', 'old'].includes(linkInfo)) ? ''
     : linkInfo === 'bad' ? '연결 파일을 읽지 못했어요(형식이 다르거나 쓰는 중). 잠시 뒤 다시 확인해요.'
     : jv ? `쟈비스에서 받은 업무 ${n}건(진행 ${act}건) · 쟈비스 기준 ${esc(at)} · 15초마다 확인` : '확인하는 중이에요.';
   const rule = (f, r, i) => `<div class="trow"><b>제목에 '${esc(r.w)}' → ${f === 'kind' ? '종류' : '영역'} ${esc(r.v)}</b><span class="hint"><button class="x" data-rd="${f}:${i}" aria-label="규칙 지우기">✕</button></span></div>`;
   const rules = [...tw.rules.kind.map((r, i) => rule('kind', r, i)), ...tw.rules.area.map((r, i) => rule('area', r, i))].join('');
   const gone = jv ? Object.keys(jv.gone || {}) : [];
   return `<div class="tm">
-    <div class="hint" style="margin:0 0 8px">${msg}</div>
+    ${linkNotice()}${msg ? `<div class="hint" style="margin:0 0 8px">${msg}</div>` : ''}
     <div class="tft" style="margin:0 0 10px"><button class="btn blue sm" data-lk="read">지금 읽기</button></div>
     <div class="tt">종류별 기본 예상 시간 <span class="hint">분 · 업무마다 따로 고칠 수 있어요</span></div>
     <div class="estg">${Core.LINK_KINDS.map(k => `<label>${esc(k)}<input class="inp" type="number" min="5" step="5" value="${Number(tw.rules.est[k]) || Core.LINK_EST[k]}" data-re="${esc(k)}" aria-label="${esc(k)} 분"></label>`).join('')}</div>
@@ -2763,6 +2813,8 @@ function bindLink(el) {
   el.querySelectorAll('[data-lk]').forEach(b => b.onclick = async () => {
     const k = b.dataset.lk;
     if (k === 'read') { await linkPoll(true); renderSet(); }
+    else if (k === 'force') { await linkPoll(true, true); renderTeamViews(); }
+    else if (k === 'reconnect') { await dirReconnect(); renderTeamViews(); }
     else if (k === 'area') { const v = (($('#lkArea') || {}).value || '').trim().slice(0, 12); if (!v || areasList().includes(v)) return toast(v ? '이미 있는 영역이에요' : '영역 이름을 적어 주세요'); tw.rules.areas.push(v); twSave(); renderSet(); }
     else if (k === 'areaDel') { tw.rules.areas = []; twSave(); renderSet(); }
   });
@@ -3098,11 +3150,11 @@ function renderSet() {
     <div style="display:grid;grid-template-columns:130px 1fr;gap:6px"><select class="inp" id="s-prov"><option value="gpt" ${cfg.prov !== 'claude' ? 'selected' : ''}>GPT</option><option value="claude" ${cfg.prov === 'claude' ? 'selected' : ''}>Claude</option></select><input class="inp" id="s-model" list="${cfg.prov === 'claude' ? 'ml-claude' : 'ml-gpt'}" value="${esc(cfg.model)}"></div>
     <label class="f">상위 (KPI 분해, 주간 체크인) — 모델을 비우면 기본만 사용</label>
     <div style="display:grid;grid-template-columns:130px 1fr;gap:6px"><select class="inp" id="s-prov2"><option value="gpt" ${cfg.prov2 !== 'claude' ? 'selected' : ''}>GPT</option><option value="claude" ${cfg.prov2 === 'claude' ? 'selected' : ''}>Claude</option></select><input class="inp" id="s-model2" list="${cfg.prov2 === 'claude' ? 'ml-claude' : 'ml-gpt'}" value="${esc(cfg.model2)}"></div>
-    <datalist id="ml-gpt"><option value="gpt-6.2-sol"><option value="gpt-6.2-astra"><option value="gpt-6.1-sol"></datalist>
-    <datalist id="ml-claude"><option value="claude-sonnet-5-5"><option value="claude-opus-5-5"><option value="claude-haiku-5-5"></datalist>
+    <datalist id="ml-gpt"><option value="gpt-6.2-sol"><option value="gpt-6.3-astra"><option value="gpt-6.1-sol"></datalist>
+    <datalist id="ml-claude"><option value="claude-sonnet-5-6"><option value="claude-opus-5-6"><option value="claude-haiku-5-5"></datalist>
     <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center"><button class="btn blue sm" id="aiTest">연결 시험 (기본·상위 모델)</button><button class="btn ghost sm" id="loadModels">GPT 모델 목록</button>${cfg.cmode === 'api' ? '<button class="btn ghost sm" id="loadClaude">Claude 모델 목록</button>' : ''}</div>
     <div class="hint" id="aiTestMsg" style="white-space:pre-line"></div>
-    <div class="hint">쟈비스와 같은 이름: GPT는 gpt-6.2-sol(기본), gpt-6.2-astra(상위, 요금 약 4배), gpt-6.1-sol / Claude는 claude-sonnet-5-5, claude-opus-5-5, claude-haiku-5-5. 칸을 누르면 목록이 나와요.</div>
+    <div class="hint">쟈비스와 같은 이름: GPT는 gpt-6.2-sol(기본), gpt-6.3-astra(상위, 요금이 더 비쌈), gpt-6.1-sol / Claude는 claude-sonnet-5-6, claude-opus-5-6, claude-haiku-5-5. 칸을 누르면 목록이 나와요.</div>
     <div class="hint">키는 이 기기 브라우저에만 저장돼요. 데이터 파일(동기화)에는 들어가지 않아요. 두 곳 모두 대화 내용이 해당 회사 서버로 전송돼요.</div></div>
   <div class="sec">동기화 <span class="hint">휴대폰과 PC 함께 쓰기</span></div><div class="card">
     <label class="f">사용자명 (owner)</label><input class="inp" id="s-gho" value="${esc(cfg.ghOwner)}" placeholder="pridename777">
@@ -3136,7 +3188,7 @@ function renderSet() {
     for (const [lbl, prov, model] of tiers) {
       const name = (prov === 'gpt' ? 'GPT ' : 'Claude ') + (model || '(기본값)');
       if (!aiReady(prov)) { out.push(`${lbl} ${name}: ✗ ${prov === 'gpt' ? 'OpenAI API 키' : (cfg.cmode === 'api' ? 'Anthropic API 키' : '도우미 연결 키')}가 비어 있어요`); continue; }
-      try { const t = await aiPing(prov, model || (prov === 'gpt' ? 'gpt-6.2-sol' : 'claude-sonnet-5-5')); out.push(`${lbl} ${name}: ✓ 연결됨${t ? ' (응답: ' + t.slice(0, 20) + ')' : ''}`); }
+      try { const t = await aiPing(prov, model || (prov === 'gpt' ? 'gpt-6.2-sol' : 'claude-sonnet-5-6')); out.push(`${lbl} ${name}: ✓ 연결됨${t ? ' (응답: ' + t.slice(0, 20) + ')' : ''}`); }
       catch (e) { out.push(`${lbl} ${name}: ✗ ${String(e.message).slice(0, 160)}`); }
       m.textContent = out.join('\n') + (out.length < tiers.length ? '\n확인 중…' : '');
     }
